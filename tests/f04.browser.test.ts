@@ -162,8 +162,10 @@ describe("F-04 actual Chrome Organizer → Participant → Organizer journey", (
       await organizerPage.locator('input[name="title"]').fill("F04 Browser Journey Workshop");
       await organizerPage.locator('textarea[name="description"]').fill("Synthetic F04 end-to-end fixture");
       await organizerPage.locator('input[name="location"]').fill("F04 Test Room");
-      await organizerPage.locator('input[name="starts_at"]').fill("2026-12-01T10:00");
-      await organizerPage.locator('input[name="ends_at"]').fill("2026-12-01T11:00");
+      const futureBase = new Date(Date.now() + 7 * 86400_000);
+      const ymd = futureBase.toISOString().slice(0, 10);
+      await organizerPage.locator('input[name="starts_at"]').fill(`${ymd}T10:00`);
+      await organizerPage.locator('input[name="ends_at"]').fill(`${ymd}T11:00`);
       await organizerPage.locator('input[name="capacity"]').fill("5");
       await organizerPage.getByRole("button", { name: "Save Draft" }).click();
       await organizerPage.getByText("F04 Browser Journey Workshop").waitFor();

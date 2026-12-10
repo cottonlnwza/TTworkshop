@@ -600,7 +600,10 @@ describe("F-05 Registration Cancellation & Re-registration Integration", () => {
   it("STS-F05-09: cancelled record, freed seat, and re-registered ACTIVE row persist across a real API process restart", async () => {
     const port = await reserveLocalPort();
     const appOrigin = `http://localhost:${port}`;
-    const workshopId = await seedWorkshop({ capacity: 1 });
+    const futureStart = new Date(Date.now() + 7 * 86400_000).toISOString();
+    const futureEnd = new Date(Date.now() + 7 * 86400_000 + 7200_000).toISOString();
+    const futureDeadline = new Date(Date.now() + 6 * 86400_000).toISOString();
+    const workshopId = await seedWorkshop({ capacity: 1, startsAt: futureStart, endsAt: futureEnd, deadline: futureDeadline });
     let child: ChildProcess | undefined;
 
     try {

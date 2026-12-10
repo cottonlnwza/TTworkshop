@@ -1,5 +1,6 @@
 import { Router, type Request, type Response, type RequestHandler } from "express";
 import type { Pool } from "pg";
+import { parseOrganizerWorkshopFilters } from "./queryFilters.js";
 
 type Identity = { id: string; email: string; role: "PARTICIPANT" | "ORGANIZER" };
 const fail = (code: string, message: string) => ({ error: { code, message } });
@@ -110,13 +111,21 @@ export function createWorkshopRouter(
     }
   });
 
-  // GET /api/v1/organizer/workshops - List own workshops
+  // GET /api/v1/organizer/workshops - List own workshops with optional bounded F-09 filters (q, status)
   router.get("/organizer/workshops", requireReadOrigin, requireOrganizerWithIdentity, async (req: Request, res: Response) => {
     const identity = (req as any).identity as Identity;
+    const filters = parseOrganizerWorkshopFilters(req.query as Record<string, unknown>);
+    if (!filters.ok) {
+      return res.status(400).json(fail("VALIDATION", filters.message));
+    }
     const result = await pool.query(
       `SELECT id, owner_user_id, title, description, location, starts_at, ends_at, capacity, status, registration_deadline, registration_closed, created_at
-       FROM workshops WHERE owner_user_id = $1 ORDER BY created_at DESC`,
-      [identity.id]
+       FROM workshops
+       WHERE owner_user_id = $1
+         AND ($2::text = 'ALL' OR status::text = $2::text)
+         AND ($3::text IS NULL OR COALESCE(title, '') ILIKE $3 ESCAPE '\\' OR COALESCE(location, '') ILIKE $3 ESCAPE '\\')
+       ORDER BY created_at DESC`,
+      [identity.id, filters.value.status, filters.value.pattern]
     );
     res.status(200).json({ data: result.rows });
   });
