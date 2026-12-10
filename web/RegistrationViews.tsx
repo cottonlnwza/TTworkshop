@@ -347,8 +347,8 @@ export function OrganizerRegistrationRoster({ workshopId }: { workshopId: string
               onChange={e => setDraftFilters(prev => ({ ...prev, attendance: e.target.value as RosterFilters["attendance"] }))}
             >
               <option value="ALL">All</option>
-              <option value="CHECKED_IN">Checked in</option>
-              <option value="NOT_CHECKED_IN">Not checked in</option>
+              <option value="CHECKED_IN">Checked-in</option>
+              <option value="NOT_CHECKED_IN">Not checked-in</option>
             </select>
           </div>
         </div>

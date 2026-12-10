@@ -352,11 +352,13 @@ describe("F-02 Workshop Draft & Publish Integration", () => {
 
   it("STS-F02-12c (REV-S2-01): PATCH on PUBLISHED workshop enforces F-07 published rules instead of legacy F-02 409", async () => {
     const cookie = await login("organizer.a@example.test");
+    const futureStart = new Date(Date.now() + 7 * 86400_000).toISOString();
+    const futureEnd = new Date(Date.now() + 7 * 86400_000 + 7200_000).toISOString();
     const create = await request(app).post("/api/v1/workshops")
       .set("Origin", origin).set("Cookie", cookie)
       .send({
         title: "T", description: "D", location: "L", capacity: 10,
-        starts_at: "2026-12-01T10:00:00Z", ends_at: "2026-12-01T12:00:00Z"
+        starts_at: futureStart, ends_at: futureEnd
       });
     expect(create.status).toBe(201);
     const id = create.body.data.id;
