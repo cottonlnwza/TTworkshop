@@ -1,6 +1,7 @@
 import { Router, type Request, type Response, type RequestHandler } from "express";
 import type { Pool } from "pg";
 import { encodeRegistrationCursor, parseRegistrationPagination } from "./registrationPagination.js";
+import { parseOrganizerRosterFilters, parseParticipantWorkshopFilters } from "./queryFilters.js";
 
 const fail = (code: string, message: string) => ({ error: { code, message } });
 const validId = (value: string): boolean => {
@@ -219,6 +220,8 @@ export function createRegistrationRouter(
       if (!workshop.rowCount) return res.status(404).json(fail("NOT_FOUND", "Workshop not found"));
       const pagination = parseRegistrationPagination(req.query);
       if (!pagination) return res.status(400).json(fail("INVALID_PAGINATION", "Invalid pagination parameters"));
+      const filters = parseOrganizerRosterFilters(req.query as Record<string, unknown>);
+      if (!filters.ok) return res.status(400).json(fail("VALIDATION", filters.message));
       const result = await pool.query<{
         id: string; participant_user_id: string; status: string;
         registered_at: string; cancelled_at: string | null; checked_in_at: string | null;
@@ -230,9 +233,19 @@ export function createRegistrationRouter(
         "CASE WHEN r.checked_in_at IS NULL THEN NULL ELSE " +
         "to_char(r.checked_in_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') END AS checked_in_at " +
         "FROM registrations r WHERE r.workshop_id=$1 " +
+        "AND ($5::text='ALL' OR r.status::text=$5::text) " +
+        "AND ($6::text='ALL' OR ($6::text='CHECKED_IN' AND r.checked_in_at IS NOT NULL) " +
+        "OR ($6::text='NOT_CHECKED_IN' AND r.checked_in_at IS NULL)) " +
         "AND ($2::timestamptz IS NULL OR (r.registered_at,r.id)<($2::timestamptz,$3::bigint)) " +
         "ORDER BY r.registered_at DESC,r.id DESC LIMIT $4",
-        [workshopId, pagination.cursor?.registeredAt ?? null, pagination.cursor?.id ?? null, pagination.limit + 1]
+        [
+          workshopId,
+          pagination.cursor?.registeredAt ?? null,
+          pagination.cursor?.id ?? null,
+          pagination.limit + 1,
+          filters.value.status,
+          filters.value.attendance
+        ]
       );
       const hasMore = result.rows.length > pagination.limit;
       const rows = result.rows.slice(0, pagination.limit);
@@ -362,20 +375,33 @@ export function createRegistrationRouter(
       }
     });
 
-  // Participant-only published discovery. The caller's role is derived from
-  // the authenticated server-side session by requireParticipant.
-  router.get("/workshops", requireParticipant, async (_req: Request, res: Response) => {
+  // Participant-only published discovery with optional bounded F-09 filters (q, availability, from, to).
+  // The caller's role is derived from the authenticated server-side session by requireParticipant.
+  router.get("/workshops", requireParticipant, async (req: Request, res: Response) => {
+    const filters = parseParticipantWorkshopFilters(req.query as Record<string, unknown>);
+    if (!filters.ok) {
+      return res.status(400).json(fail("VALIDATION", filters.message));
+    }
     const result = await pool.query(
       `SELECT w.id,w.title,w.location,w.starts_at,w.capacity,w.registration_deadline,w.registration_closed,
               GREATEST(w.capacity-COUNT(r.id)::int,0)::int AS remaining_seats,
-              CASE WHEN (w.registration_closed OR w.starts_at IS NULL OR w.registration_deadline>w.starts_at) THEN false
+              CASE WHEN (w.registration_closed OR w.starts_at IS NULL OR (w.registration_deadline IS NOT NULL AND w.registration_deadline>w.starts_at)) THEN false
                    ELSE COUNT(r.id)<w.capacity AND $1::timestamptz<COALESCE(w.registration_deadline,w.starts_at) END AS registration_open
        FROM workshops w
        LEFT JOIN registrations r ON r.workshop_id=w.id AND r.status='ACTIVE'
        WHERE w.status='PUBLISHED'
+         AND ($2::text IS NULL OR COALESCE(w.title,'') ILIKE $2 ESCAPE '\\' OR COALESCE(w.location,'') ILIKE $2 ESCAPE '\\' OR COALESCE(w.description,'') ILIKE $2 ESCAPE '\\')
+         AND ($3::timestamptz IS NULL OR w.starts_at >= $3::timestamptz)
+         AND ($4::timestamptz IS NULL OR w.starts_at <= $4::timestamptz)
        GROUP BY w.id
+       HAVING (
+         $5::text = 'all'
+         OR ($5::text = 'open' AND NOT (w.registration_closed OR w.starts_at IS NULL OR (w.registration_deadline IS NOT NULL AND w.registration_deadline > w.starts_at)) AND COUNT(r.id) < w.capacity AND $1::timestamptz < COALESCE(w.registration_deadline, w.starts_at))
+         OR ($5::text = 'full' AND GREATEST(w.capacity - COUNT(r.id)::int, 0) = 0)
+         OR ($5::text = 'closed' AND (w.registration_closed = true OR $1::timestamptz >= COALESCE(w.registration_deadline, w.starts_at)))
+       )
        ORDER BY w.starts_at ASC,w.id ASC`,
-      [now()]
+      [now().toISOString(), filters.value.pattern, filters.value.from, filters.value.to, filters.value.availability]
     );
     res.status(200).json({ data: result.rows });
   });

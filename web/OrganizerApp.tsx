@@ -108,9 +108,30 @@ function responseError(body: unknown, fallback: string): string {
   return fallback;
 }
 
+type OrganizerFilters = {
+  q: string;
+  status: "ALL" | "DRAFT" | "PUBLISHED";
+};
+const DEFAULT_ORGANIZER_FILTERS: OrganizerFilters = { q: "", status: "ALL" };
+
+function buildOrganizerWorkshopsUrl(filters: OrganizerFilters): string {
+  const params = new URLSearchParams();
+  const trimmedQ = filters.q.trim();
+  if (trimmedQ) params.set("q", trimmedQ);
+  if (filters.status !== "ALL") params.set("status", filters.status);
+  const qs = params.toString();
+  return qs ? `${apiUrl}/organizer/workshops?${qs}` : `${apiUrl}/organizer/workshops`;
+}
+
+function hasOrganizerFilters(filters: OrganizerFilters): boolean {
+  return Boolean(filters.q.trim() || filters.status !== "ALL");
+}
+
 export function OrganizerApp() {
   const [view, setView] = useState<View>("list");
   const [workshops, setWorkshops] = useState<Workshop[]>([]);
+  const [draftFilters, setDraftFilters] = useState<OrganizerFilters>(DEFAULT_ORGANIZER_FILTERS);
+  const [appliedFilters, setAppliedFilters] = useState<OrganizerFilters>(DEFAULT_ORGANIZER_FILTERS);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [startEditingPublished, setStartEditingPublished] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -119,14 +140,14 @@ export function OrganizerApp() {
   const [success, setSuccess] = useState("");
 
   useEffect(() => {
-    if (view === "list") fetchWorkshops();
+    if (view === "list") fetchWorkshops(appliedFilters);
   }, [view]);
 
-  async function fetchWorkshops() {
+  async function fetchWorkshops(filters: OrganizerFilters = appliedFilters) {
     setLoading(true);
     setError("");
     try {
-      const res = await fetch(`${apiUrl}/organizer/workshops`, {
+      const res = await fetch(buildOrganizerWorkshopsUrl(filters), {
         credentials: "same-origin",
         headers: { "Origin": window.location.origin }
       });
@@ -138,6 +159,19 @@ export function OrganizerApp() {
     } finally {
       setLoading(false);
     }
+  }
+
+  function applyOrganizerFilters(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const nextFilters = { ...draftFilters };
+    setAppliedFilters(nextFilters);
+    void fetchWorkshops(nextFilters);
+  }
+
+  function resetOrganizerFilters() {
+    setDraftFilters(DEFAULT_ORGANIZER_FILTERS);
+    setAppliedFilters(DEFAULT_ORGANIZER_FILTERS);
+    void fetchWorkshops(DEFAULT_ORGANIZER_FILTERS);
   }
 
   async function handleSignOut() {
@@ -221,8 +255,43 @@ export function OrganizerApp() {
       {view === "list" && (
         <section className="panel">
           <h2>My Workshops</h2>
+          <form className="filter-form" onSubmit={applyOrganizerFilters} aria-label="Filter my workshops">
+            <div className="filter-grid">
+              <div>
+                <label htmlFor="organizer-search">Search</label>
+                <input
+                  id="organizer-search"
+                  type="search"
+                  maxLength={100}
+                  placeholder="Title or location"
+                  value={draftFilters.q}
+                  onChange={e => setDraftFilters(prev => ({ ...prev, q: e.target.value }))}
+                />
+              </div>
+              <div>
+                <label htmlFor="organizer-status">Status</label>
+                <select
+                  id="organizer-status"
+                  value={draftFilters.status}
+                  onChange={e => setDraftFilters(prev => ({ ...prev, status: e.target.value as OrganizerFilters["status"] }))}
+                >
+                  <option value="ALL">All</option>
+                  <option value="DRAFT">Draft</option>
+                  <option value="PUBLISHED">Published</option>
+                </select>
+              </div>
+            </div>
+            <div className="filter-actions">
+              <button type="submit" disabled={loading}>Apply filters</button>
+              <button type="button" className="secondary" onClick={resetOrganizerFilters} disabled={loading}>Reset filters</button>
+            </div>
+          </form>
           {loading ? <p>Loading...</p> : workshops.length === 0 ? (
-            <p className="muted">No workshops yet. Create your first draft!</p>
+            <p className="muted">
+              {hasOrganizerFilters(appliedFilters)
+                ? "No workshops match your current filters"
+                : "No workshops yet. Create your first draft!"}
+            </p>
           ) : (
             <ul style={{ listStyle: "none", padding: 0 }}>
               {workshops.map(w => (

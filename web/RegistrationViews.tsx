@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, type FormEvent } from "react";
 
 type Registration = {
   registration_id: string;
@@ -197,8 +197,30 @@ export function ParticipantRegistrationViews({ registrationId }: { registrationI
   </main>;
 }
 
+type RosterFilters = {
+  status: "ALL" | "ACTIVE" | "CANCELLED";
+  attendance: "ALL" | "CHECKED_IN" | "NOT_CHECKED_IN";
+};
+const DEFAULT_ROSTER_FILTERS: RosterFilters = { status: "ALL", attendance: "ALL" };
+
+function buildRosterUrl(workshopId: string, filters: RosterFilters, cursor?: string): string {
+  const base = api + "/organizer/workshops/" + encodeURIComponent(workshopId) + "/registrations";
+  const params = new URLSearchParams();
+  if (filters.status !== "ALL") params.set("status", filters.status);
+  if (filters.attendance !== "ALL") params.set("attendance", filters.attendance);
+  if (cursor) params.set("cursor", cursor);
+  const qs = params.toString();
+  return qs ? `${base}?${qs}` : base;
+}
+
+function hasRosterFilters(filters: RosterFilters): boolean {
+  return filters.status !== "ALL" || filters.attendance !== "ALL";
+}
+
 export function OrganizerRegistrationRoster({ workshopId }: { workshopId: string }) {
   const [rows, setRows] = useState<RosterRow[]>([]);
+  const [draftFilters, setDraftFilters] = useState<RosterFilters>(DEFAULT_ROSTER_FILTERS);
+  const [appliedFilters, setAppliedFilters] = useState<RosterFilters>(DEFAULT_ROSTER_FILTERS);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -245,14 +267,13 @@ export function OrganizerRegistrationRoster({ workshopId }: { workshopId: string
     }
   }
 
-  async function load(cursor?: string, append = false) {
+  async function load(cursor?: string, append = false, filters: RosterFilters = appliedFilters) {
     if (append) setLoadingMore(true);
     else setLoading(true);
     setError("");
     setErrorKind(null);
     try {
-      const path = api + "/organizer/workshops/" + encodeURIComponent(workshopId) +
-        "/registrations" + (cursor ? "?cursor=" + encodeURIComponent(cursor) : "");
+      const path = buildRosterUrl(workshopId, filters, cursor);
       const response = await fetch(path, { credentials: "same-origin" });
       if (!response.ok) {
         const failure = errorForStatus(response.status);
@@ -281,18 +302,71 @@ export function OrganizerRegistrationRoster({ workshopId }: { workshopId: string
     }
   }
 
-  useEffect(() => { void load(); }, [workshopId]);
+  useEffect(() => {
+    setDraftFilters(DEFAULT_ROSTER_FILTERS);
+    setAppliedFilters(DEFAULT_ROSTER_FILTERS);
+    void load(undefined, false, DEFAULT_ROSTER_FILTERS);
+  }, [workshopId]);
+
+  function applyRosterFilters(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const nextFilters = { ...draftFilters };
+    setAppliedFilters(nextFilters);
+    void load(undefined, false, nextFilters);
+  }
+
+  function resetRosterFilters() {
+    setDraftFilters(DEFAULT_ROSTER_FILTERS);
+    setAppliedFilters(DEFAULT_ROSTER_FILTERS);
+    void load(undefined, false, DEFAULT_ROSTER_FILTERS);
+  }
 
   return <main className="page">
     <ViewHeader title="Organizer roster" backHref="/" backLabel="Back to workshops" />
     <section className="panel" aria-label="Workshop registration roster">
       <h1>Workshop registrations</h1>
+      <form className="filter-form" onSubmit={applyRosterFilters} aria-label="Filter workshop registrations">
+        <div className="filter-grid">
+          <div>
+            <label htmlFor="roster-status">Status</label>
+            <select
+              id="roster-status"
+              value={draftFilters.status}
+              onChange={e => setDraftFilters(prev => ({ ...prev, status: e.target.value as RosterFilters["status"] }))}
+            >
+              <option value="ALL">All</option>
+              <option value="ACTIVE">Active</option>
+              <option value="CANCELLED">Cancelled</option>
+            </select>
+          </div>
+          <div>
+            <label htmlFor="roster-attendance">Attendance</label>
+            <select
+              id="roster-attendance"
+              value={draftFilters.attendance}
+              onChange={e => setDraftFilters(prev => ({ ...prev, attendance: e.target.value as RosterFilters["attendance"] }))}
+            >
+              <option value="ALL">All</option>
+              <option value="CHECKED_IN">Checked in</option>
+              <option value="NOT_CHECKED_IN">Not checked in</option>
+            </select>
+          </div>
+        </div>
+        <div className="filter-actions">
+          <button type="submit" disabled={loading}>Apply filters</button>
+          <button type="button" className="secondary" onClick={resetRosterFilters} disabled={loading}>Reset filters</button>
+        </div>
+      </form>
       {loading ? <p role="status">Loading workshop roster...</p> : null}
       {error && <p role="alert" className="error" data-error-kind={errorKind}>{error}</p>}
       {actionError && <p role="alert" className="error">{actionError}</p>}
       {actionMessage && <p role="status" className="success">{actionMessage}</p>}
       {!loading && !error && rows.length === 0 &&
-        <p className="muted">No registrations for this workshop yet.</p>}
+        <p className="muted">
+          {hasRosterFilters(appliedFilters)
+            ? "No registrations match your current filters"
+            : "No registrations for this workshop yet."}
+        </p>}
       {rows.length > 0 && <ul className="workshop-list">
         {rows.map(row => <li key={row.registration_id}>
           <p><strong>Registration:</strong> {row.registration_id}</p>
