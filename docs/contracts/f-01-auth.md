@@ -1,5 +1,7 @@
 # F-01 — Authentication, Session and Role Authorization
 
+> **Current integrated status (2026-12-13, #91 candidate):** F-01 implemented via PR #9; Lab 6 validation regression released via PR #64/#65 at main 4efbcfa, independently retested by TH-038. Current integrated evidence: auth integration/UI/browser and final security audit. All current requirements/evidence map to [final staging traceability](../traceability.md). Older pre-implementation or PR-candidate wording below is a dated scope/design snapshot, not a claim that work remains unimplemented. Final main/GCP and UAT pending #92/#93.
+
 > **v0.2 — F-01 IMPLEMENTATION EVIDENCE ADDENDUM · PR REVIEW PENDING — 2026-11-03** · P1-02 [Issue #2](https://github.com/cottonlnwza/TTworkshop/issues/2) · Implementation [Issue #3](https://github.com/cottonlnwza/TTworkshop/issues/3) · Sprint 1
 > Source: peer-reviewed and merged **working** SRS `docs/srs.md` v0.1.3, FR-01, FR-02, BR-01, NFR-01, NFR-07; `docs/features.md` F-01; `docs/system-sds.md` sections 7–8. This document retains the **original v0.1 proposal and planned AC/STS** below; implementation evidence for Issue #3 is recorded in section 9 and `docs/evidence/p1-03-f01.md`. A local implementation/test is **not** evidence of peer Merge.
 
