@@ -551,4 +551,249 @@ describe("F-09 Filtering UI controls, empty states, and reset (P3-01 / AC-F09-09
     expect(screen.queryByText("Delayed Alpha detail body")).toBeNull();
     expect(screen.getByText("Beta Fresh")).toBeTruthy();
   });
+
+  it("R-06b (AC-F09-01/09, FR-15): post-registration refresh releases loading in both response orders when Beta filter GET is still pending, handles refresh failure recoverably, and respects later Apply/Reset superseding refresh", async () => {
+    const alphaSummary = {
+      id: "71",
+      title: "Alpha Overlap",
+      location: "Room A7",
+      starts_at: "2026-12-20T10:00:00.000Z",
+      capacity: 5,
+      remaining_seats: 5,
+      registration_open: true
+    };
+    const alphaDetail = {
+      ...alphaSummary,
+      description: "Alpha 71 detail body",
+      ends_at: "2026-12-20T12:00:00.000Z",
+      registration_deadline: null,
+      status: "PUBLISHED"
+    };
+    const betaStale = {
+      id: "72",
+      title: "Beta Stale Snapshot",
+      location: "Room B7",
+      starts_at: "2026-12-21T10:00:00.000Z",
+      capacity: 8,
+      remaining_seats: 8,
+      registration_open: true
+    };
+    const betaFresh = {
+      id: "72",
+      title: "Beta Authoritative Fresh",
+      location: "Room B7",
+      starts_at: "2026-12-21T10:00:00.000Z",
+      capacity: 8,
+      remaining_seats: 7,
+      registration_open: true
+    };
+    const gammaSummary = {
+      id: "73",
+      title: "Gamma Newer Filter",
+      location: "Room G7",
+      starts_at: "2026-12-22T10:00:00.000Z",
+      capacity: 6,
+      remaining_seats: 6,
+      registration_open: true
+    };
+
+    // Scenario A (Order 1: old Beta filter GET resolves BEFORE refresh Beta GET)
+    {
+      let resolvePost!: (v: unknown) => void;
+      const postPromise = new Promise(resolve => { resolvePost = resolve; });
+      let resolveBetaFilterGet!: (v: unknown) => void;
+      const betaFilterGetPromise = new Promise(resolve => { resolveBetaFilterGet = resolve; });
+      let resolveRefreshGet!: (v: unknown) => void;
+      const refreshGetPromise = new Promise(resolve => { resolveRefreshGet = resolve; });
+
+      const fetcher = vi.fn()
+        .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ data: [alphaSummary] }) })
+        .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ data: alphaDetail }) })
+        .mockImplementationOnce(() => postPromise)
+        .mockImplementationOnce(() => betaFilterGetPromise)
+        .mockImplementationOnce(() => refreshGetPromise);
+      vi.stubGlobal("fetch", fetcher);
+
+      const { unmount } = render(<ParticipantApp />);
+      expect(await screen.findByText("Alpha Overlap")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "View details" }));
+      expect(await screen.findByText("Alpha 71 detail body")).toBeTruthy();
+
+      // Hold POST, click Back, Apply q=Beta (held, loading=true)
+      fireEvent.click(screen.getByRole("button", { name: "Register for workshop" }));
+      fireEvent.click(screen.getByRole("button", { name: "Back to workshops" }));
+      fireEvent.change(screen.getByLabelText("Search"), { target: { value: "Beta" } });
+      fireEvent.click(screen.getByRole("button", { name: "Apply filters" }));
+      expect(screen.getByText(/Loading workshops/i)).toBeTruthy();
+
+      // Resolve POST while Beta filter GET is still pending -> launches refresh GET (N+1)
+      resolvePost({
+        ok: true,
+        status: 201,
+        json: async () => ({ data: { id: "reg-71a", workshop_id: "71", status: "ACTIVE", registered_at: "2026-12-12T10:00:00Z" } })
+      });
+      expect(await screen.findByText(/Registration confirmed .* reg-71a .* ACTIVE/)).toBeTruthy();
+
+      // Old Beta filter GET (N) resolves first -> superseded, must NOT clear loading or render stale snapshot
+      resolveBetaFilterGet({ ok: true, status: 200, json: async () => ({ data: [betaStale] }) });
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(screen.queryByText("Beta Stale Snapshot")).toBeNull();
+
+      // Authoritative refresh GET (N+1) resolves -> clears loading, renders fresh Beta, enables Apply/Reset/Refresh, never reopens Alpha
+      resolveRefreshGet({ ok: true, status: 200, json: async () => ({ data: [betaFresh] }) });
+      expect(await screen.findByText("Beta Authoritative Fresh")).toBeTruthy();
+      expect(screen.queryByText(/Loading workshops/i)).toBeNull();
+      expect(screen.queryByText("Alpha 71 detail body")).toBeNull();
+      expect((screen.getByRole("button", { name: "Apply filters" }) as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByRole("button", { name: "Reset filters" }) as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByRole("button", { name: "Refresh workshops" }) as HTMLButtonElement).disabled).toBe(false);
+      unmount();
+    }
+
+    // Scenario B (Order 2: refresh Beta GET resolves BEFORE old Beta filter GET)
+    {
+      let resolvePost!: (v: unknown) => void;
+      const postPromise = new Promise(resolve => { resolvePost = resolve; });
+      let resolveBetaFilterGet!: (v: unknown) => void;
+      const betaFilterGetPromise = new Promise(resolve => { resolveBetaFilterGet = resolve; });
+      let resolveRefreshGet!: (v: unknown) => void;
+      const refreshGetPromise = new Promise(resolve => { resolveRefreshGet = resolve; });
+
+      const fetcher = vi.fn()
+        .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ data: [alphaSummary] }) })
+        .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ data: alphaDetail }) })
+        .mockImplementationOnce(() => postPromise)
+        .mockImplementationOnce(() => betaFilterGetPromise)
+        .mockImplementationOnce(() => refreshGetPromise);
+      vi.stubGlobal("fetch", fetcher);
+
+      const { unmount } = render(<ParticipantApp />);
+      expect(await screen.findByText("Alpha Overlap")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "View details" }));
+      expect(await screen.findByText("Alpha 71 detail body")).toBeTruthy();
+
+      fireEvent.click(screen.getByRole("button", { name: "Register for workshop" }));
+      fireEvent.click(screen.getByRole("button", { name: "Back to workshops" }));
+      fireEvent.change(screen.getByLabelText("Search"), { target: { value: "Beta" } });
+      fireEvent.click(screen.getByRole("button", { name: "Apply filters" }));
+
+      resolvePost({
+        ok: true,
+        status: 201,
+        json: async () => ({ data: { id: "reg-71b", workshop_id: "71", status: "ACTIVE", registered_at: "2026-12-12T10:00:00Z" } })
+      });
+      expect(await screen.findByText(/Registration confirmed .* reg-71b .* ACTIVE/)).toBeTruthy();
+
+      // Refresh GET (N+1) resolves first -> settles loading & renders fresh Beta
+      resolveRefreshGet({ ok: true, status: 200, json: async () => ({ data: [betaFresh] }) });
+      expect(await screen.findByText("Beta Authoritative Fresh")).toBeTruthy();
+      expect(screen.queryByText(/Loading workshops/i)).toBeNull();
+
+      // Stale Beta filter GET (N) resolves last -> discarded, does NOT overwrite fresh Beta
+      resolveBetaFilterGet({ ok: true, status: 200, json: async () => ({ data: [betaStale] }) });
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(screen.getByText("Beta Authoritative Fresh")).toBeTruthy();
+      expect(screen.queryByText("Beta Stale Snapshot")).toBeNull();
+      expect((screen.getByRole("button", { name: "Apply filters" }) as HTMLButtonElement).disabled).toBe(false);
+      unmount();
+    }
+
+    // Scenario C (Refresh GET fails while Beta filter GET was pending -> releases loading & shows recoverable error)
+    {
+      let resolvePost!: (v: unknown) => void;
+      const postPromise = new Promise(resolve => { resolvePost = resolve; });
+      let resolveBetaFilterGet!: (v: unknown) => void;
+      const betaFilterGetPromise = new Promise(resolve => { resolveBetaFilterGet = resolve; });
+
+      const fetcher = vi.fn()
+        .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ data: [alphaSummary] }) })
+        .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ data: alphaDetail }) })
+        .mockImplementationOnce(() => postPromise)
+        .mockImplementationOnce(() => betaFilterGetPromise)
+        .mockRejectedValueOnce(new Error("refresh failed"));
+      vi.stubGlobal("fetch", fetcher);
+
+      const { unmount } = render(<ParticipantApp />);
+      expect(await screen.findByText("Alpha Overlap")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "View details" }));
+      expect(await screen.findByText("Alpha 71 detail body")).toBeTruthy();
+
+      fireEvent.click(screen.getByRole("button", { name: "Register for workshop" }));
+      fireEvent.click(screen.getByRole("button", { name: "Back to workshops" }));
+      fireEvent.change(screen.getByLabelText("Search"), { target: { value: "Beta" } });
+      fireEvent.click(screen.getByRole("button", { name: "Apply filters" }));
+
+      resolvePost({
+        ok: true,
+        status: 201,
+        json: async () => ({ data: { id: "reg-71c", workshop_id: "71", status: "ACTIVE", registered_at: "2026-12-12T10:00:00Z" } })
+      });
+      expect((await screen.findByRole("alert")).textContent).toContain("availability could not be refreshed");
+      expect(screen.queryByText(/Loading workshops/i)).toBeNull();
+      expect((screen.getByRole("button", { name: "Refresh workshops" }) as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByRole("button", { name: "Reset filters" }) as HTMLButtonElement).disabled).toBe(false);
+      resolveBetaFilterGet({ ok: true, status: 200, json: async () => ({ data: [betaStale] }) });
+      await Promise.resolve();
+      unmount();
+    }
+
+    // Scenario D (Later Apply q=Gamma supersedes an in-flight background refresh GET -> old refresh neither clears Gamma's loading nor overwrites Gamma rows)
+    {
+      let resolvePost!: (v: unknown) => void;
+      const postPromise = new Promise(resolve => { resolvePost = resolve; });
+      let resolveRefreshGet!: (v: unknown) => void;
+      const refreshGetPromise = new Promise(resolve => { resolveRefreshGet = resolve; });
+      let resolveGammaGet!: (v: unknown) => void;
+      const gammaGetPromise = new Promise(resolve => { resolveGammaGet = resolve; });
+
+      const fetcher = vi.fn()
+        .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ data: [alphaSummary] }) })
+        .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ data: alphaDetail }) })
+        .mockImplementationOnce(() => postPromise)
+        .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ data: [betaStale] }) })
+        .mockImplementationOnce(() => refreshGetPromise)
+        .mockImplementationOnce(() => gammaGetPromise);
+      vi.stubGlobal("fetch", fetcher);
+
+      render(<ParticipantApp />);
+      expect(await screen.findByText("Alpha Overlap")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "View details" }));
+      expect(await screen.findByText("Alpha 71 detail body")).toBeTruthy();
+
+      fireEvent.click(screen.getByRole("button", { name: "Register for workshop" }));
+      fireEvent.click(screen.getByRole("button", { name: "Back to workshops" }));
+      fireEvent.change(screen.getByLabelText("Search"), { target: { value: "Beta" } });
+      fireEvent.click(screen.getByRole("button", { name: "Apply filters" }));
+      expect(await screen.findByText("Beta Stale Snapshot")).toBeTruthy();
+
+      // Release POST -> background refresh GET (N+1) starts and stays pending
+      resolvePost({
+        ok: true,
+        status: 201,
+        json: async () => ({ data: { id: "reg-71d", workshop_id: "71", status: "ACTIVE", registered_at: "2026-12-12T10:00:00Z" } })
+      });
+      expect(await screen.findByText(/Registration confirmed .* reg-71d .* ACTIVE/)).toBeTruthy();
+
+      // User applies newer filter q=Gamma (N+2, loading=true) while background refresh (N+1) is still in flight
+      fireEvent.change(screen.getByLabelText("Search"), { target: { value: "Gamma" } });
+      fireEvent.click(screen.getByRole("button", { name: "Apply filters" }));
+      expect(screen.getByText(/Loading workshops/i)).toBeTruthy();
+
+      // Superseded background refresh (N+1) resolves -> must NOT clear Gamma's loading, must NOT render Beta, must NOT emit false error
+      resolveRefreshGet({ ok: true, status: 200, json: async () => ({ data: [betaFresh] }) });
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(screen.getByText(/Loading workshops/i)).toBeTruthy();
+      expect(screen.queryByText("Beta Authoritative Fresh")).toBeNull();
+      expect(screen.queryByRole("alert")).toBeNull();
+
+      // Now Gamma (N+2) resolves -> renders Gamma and enables controls
+      resolveGammaGet({ ok: true, status: 200, json: async () => ({ data: [gammaSummary] }) });
+      expect(await screen.findByText("Gamma Newer Filter")).toBeTruthy();
+      expect(screen.queryByText(/Loading workshops/i)).toBeNull();
+      expect((screen.getByRole("button", { name: "Apply filters" }) as HTMLButtonElement).disabled).toBe(false);
+    }
+  });
 });

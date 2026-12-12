@@ -121,27 +121,50 @@ export function ParticipantApp() {
     setLoadingDetails(false);
   }
 
-  async function loadWorkshops(filters: ParticipantFilters = appliedFiltersRef.current) {
-    // R-06: Invalidate any pending detail fetch so stale details cannot reopen over new list results.
-    cancelDetailView();
+  async function fetchWorkshopList(
+    filters: ParticipantFilters,
+    options: { showLoading: boolean; preserveDetail: boolean }
+  ): Promise<"ok" | "superseded" | "failed"> {
+    if (!options.preserveDetail) cancelDetailView();
     const listSeq = ++listRequestSeqRef.current;
-    setLoading(true); setError("");
+    if (options.showLoading) {
+      setLoading(true);
+      setError("");
+    }
     try {
       const response = await fetch(buildWorkshopsUrl(filters), { credentials: "same-origin" });
-      if (listSeq !== listRequestSeqRef.current) return;
+      if (listSeq !== listRequestSeqRef.current) return "superseded";
       const body: unknown = await response.json();
-      if (listSeq !== listRequestSeqRef.current) return;
-      if (!response.ok) throw new Error(errorMessage(body, "Unable to load published workshops."));
+      if (listSeq !== listRequestSeqRef.current) return "superseded";
+      if (!response.ok) {
+        if (options.showLoading) {
+          throw new Error(errorMessage(body, "Unable to load published workshops."));
+        }
+        return "failed";
+      }
       if (!body || typeof body !== "object" || !("data" in body) || !Array.isArray(body.data)) {
-        throw new Error("Unexpected workshop response.");
+        if (options.showLoading) throw new Error("Unexpected workshop response.");
+        return "failed";
       }
       setWorkshops(body.data as WorkshopSummary[]);
+      return "ok";
     } catch (cause) {
-      if (listSeq !== listRequestSeqRef.current) return;
-      setError(cause instanceof Error ? cause.message : "Unable to load published workshops.");
+      if (listSeq !== listRequestSeqRef.current) return "superseded";
+      if (options.showLoading) {
+        setError(cause instanceof Error ? cause.message : "Unable to load published workshops.");
+      }
+      return "failed";
     } finally {
-      if (listSeq === listRequestSeqRef.current) setLoading(false);
+      // R-06b: The newest list request always owns releasing `loading` on settle
+      // (whether started by filter load or background refresh superseding a filter load).
+      if (listSeq === listRequestSeqRef.current) {
+        setLoading(false);
+      }
     }
+  }
+
+  async function loadWorkshops(filters: ParticipantFilters = appliedFiltersRef.current) {
+    await fetchWorkshopList(filters, { showLoading: true, preserveDetail: false });
   }
 
   useEffect(() => {
@@ -192,16 +215,18 @@ export function ParticipantApp() {
 
   async function refreshAvailability(workshopId: string, expectedDetailSeq: number): Promise<boolean> {
     try {
-      // R-06: Always refresh using the latest appliedFiltersRef (never stale closure filters)
-      // and guard against superseding newer list requests.
-      const listSeq = ++listRequestSeqRef.current;
-      const listResponse = await fetch(buildWorkshopsUrl(appliedFiltersRef.current), { credentials: "same-origin" });
-      if (listSeq === listRequestSeqRef.current) {
-        const listBody: unknown = await listResponse.json();
-        if (listSeq === listRequestSeqRef.current) {
-          if (!listResponse.ok || !listBody || typeof listBody !== "object" ||
-              !("data" in listBody) || !Array.isArray(listBody.data)) return false;
-          setWorkshops(listBody.data as WorkshopSummary[]);
+      // R-06 / R-06b: Reuse the shared guarded list loader with preserveDetail: true
+      // so the newest request owns both response state and releasing `loading`.
+      const listStatus = await fetchWorkshopList(appliedFiltersRef.current, {
+        showLoading: false,
+        preserveDetail: true
+      });
+      if (listStatus === "failed") return false;
+      if (listStatus === "superseded") {
+        // A newer filter/reset/refresh superseded this background refresh; do not
+        // falsely fail registration or reopen a departed detail view.
+        if (selectedIdRef.current !== workshopId || detailViewSeqRef.current !== expectedDetailSeq) {
+          return true;
         }
       }
 
