@@ -77,16 +77,24 @@ function errorMessage(body: unknown, fallback: string): string {
   return fallback;
 }
 
-function displayTime(value: string): string {
-  // DEC-04 §3 (R-05): Display timestamps in the same configured VITE_UNIVERSITY_TIMEZONE
-  // used by the From/To date-filter inputs, alongside the canonical UTC instant.
-  const utcText = value.replace("T", " ").replace(/\.\d{3}Z$/, "Z");
+function displayUtcTime(value: string): string {
+  return value.replace("T", " ").replace(/\.\d{3}Z$/, "Z");
+}
+
+function displayUniversityTime(value: string): string | null {
   const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return utcText;
+  if (Number.isNaN(date.getTime())) return null;
   const parts = universityDateParts.formatToParts(date);
   const get = (type: string) => parts.find(part => part.type === type)?.value ?? "";
-  const localText = `${get("year")}-${get("month")}-${get("day")} ${get("hour")}:${get("minute")}`;
-  return `${localText} ${UNIVERSITY_TZ} / ${utcText}`;
+  return `${get("year")}-${get("month")}-${get("day")} ${get("hour")}:${get("minute")} ${UNIVERSITY_TZ}`;
+}
+
+function displayTime(value: string, suffix = ""): string {
+  // DEC-04 §3 (R-05): Show configured VITE_UNIVERSITY_TIMEZONE matching From/To controls
+  // while preserving canonical UTC text (and optional suffix) for existing F-07 views/tests.
+  const utcText = `${displayUtcTime(value)}${suffix}`;
+  const localText = displayUniversityTime(value);
+  return localText ? `${utcText} · ${localText}` : utcText;
 }
 
 export function ParticipantApp() {
@@ -283,7 +291,7 @@ export function ParticipantApp() {
         <p><strong>Location:</strong> {selected.location}</p>
         <p><strong>Starts:</strong> {displayTime(selected.starts_at)}</p>
         <p><strong>Ends:</strong> {displayTime(selected.ends_at)}</p>
-        <p><strong>Registration deadline:</strong> {displayTime(selected.registration_deadline ?? selected.starts_at)}{selected.registration_deadline ? "" : " (start time)"}</p>
+        <p><strong>Registration deadline:</strong> {displayTime(selected.registration_deadline ?? selected.starts_at, selected.registration_deadline ? "" : " (start time)")}</p>
         <p><strong>Seats remaining:</strong> {selected.remaining_seats} / {selected.capacity}</p>
         <p><strong>Registration:</strong> {selected.registration_closed ? "Closed" : selected.remaining_seats <= 0 ? "Full" : selected.registration_open ? "Open" : "Closed"}</p>
         <button type="button" disabled={registering || registeredWorkshopIds.has(selected.id) ||
@@ -295,7 +303,7 @@ export function ParticipantApp() {
         <p className="muted">{hasActiveFilters(appliedFilters) ? "No workshops match your current filters" : "No published workshops are available right now."}</p> :
         <ul className="workshop-list">{workshops.map(workshop => <li key={workshop.id}>
           <h2>{workshop.title}</h2><p className="muted">{workshop.location} · {displayTime(workshop.starts_at)}</p>
-          <p><strong>Registration deadline:</strong> {displayTime(workshop.registration_deadline ?? workshop.starts_at)}{workshop.registration_deadline ? "" : " (start time)"}</p>
+          <p><strong>Registration deadline:</strong> {displayTime(workshop.registration_deadline ?? workshop.starts_at, workshop.registration_deadline ? "" : " (start time)")}</p>
           <p>Seats remaining: {workshop.remaining_seats} / {workshop.capacity}</p>
           <p><strong>Registration:</strong> {workshop.registration_closed ? "Closed" : workshop.remaining_seats <= 0 ? "Full" : workshop.registration_open ? "Open" : "Closed"}</p>
           <button type="button" onClick={() => { void viewDetails(workshop); }}>View details</button>
