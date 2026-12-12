@@ -442,7 +442,8 @@ export function createWorkshopRouter(
   // POST /api/v1/organizer/workshops/:id/publish - Publish DRAFT
   router.post("/organizer/workshops/:id/publish", requireOrigin, requireOrganizerWithIdentity, async (req: Request, res: Response) => {
     const identity = (req as any).identity as Identity;
-    const { id } = req.params;
+    const id = Array.isArray(req.params.id) ? req.params.id[0] ?? "" : req.params.id;
+    if (!validId(id)) return res.status(404).json(fail("NOT_FOUND", "Workshop not found or access denied"));
 
     const client = await pool.connect();
     try {

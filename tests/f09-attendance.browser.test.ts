@@ -210,6 +210,13 @@ describe("F-09 Part 2 Browser E2E & NFR-05 Responsive Viewports", () => {
         await page.waitForSelector('text=Upcoming Responsive Workshop');
         await assertNoHorizontalOverflow(page, `${viewport.name} participant discovery`);
 
+        await page.fill('#participant-search', 'NoSuchResponsiveWorkshop');
+        await page.click('button:has-text("Apply filters")');
+        await page.getByText("No workshops match your current filters").waitFor();
+        await assertNoHorizontalOverflow(page, `${viewport.name} participant empty filtered state`);
+        await page.getByRole("button", { name: "Reset filters" }).click();
+        await page.getByText("Live Attendance E2E Workshop").waitFor();
+        await assertNoHorizontalOverflow(page, `${viewport.name} participant reset`);
         await page.fill('#participant-search', 'Upcoming');
         await page.click('button:has-text("Apply filters")');
         await page.waitForSelector('text=Upcoming Responsive Workshop');
@@ -242,8 +249,16 @@ describe("F-09 Part 2 Browser E2E & NFR-05 Responsive Viewports", () => {
 
         await page.goto(`${webOrigin}/organizer/workshops/${activeWorkshopId}/registrations`);
         const summary = page.locator('section[aria-label="Workshop summary"]');
-        await summary.waitFor();
-        await assertNoHorizontalOverflow(page, `${viewport.name} organizer roster + attendance summary`);
+        await summary.getByTestId("summary-rate").waitFor();
+        await page.getByText(/Participant ID:/i).first().waitFor();
+        await assertNoHorizontalOverflow(page, `${viewport.name} organizer populated roster + attendance summary`);
+        await page.locator("#roster-status").selectOption("CANCELLED");
+        await page.getByRole("button", { name: "Apply filters" }).click();
+        await page.getByText("No registrations match your current filters").waitFor();
+        await assertNoHorizontalOverflow(page, `${viewport.name} organizer empty filtered roster`);
+        await page.getByRole("button", { name: "Reset filters" }).click();
+        await page.getByText(/Participant ID:/i).first().waitFor();
+        await assertNoHorizontalOverflow(page, `${viewport.name} organizer reset populated roster`);
 
         // Verify live summary refresh on check-in during the first (mobile) pass,
         // and persisted post-check-in summary during the second (desktop) pass.
@@ -260,7 +275,8 @@ describe("F-09 Part 2 Browser E2E & NFR-05 Responsive Viewports", () => {
           await page.reload();
           await summary.getByTestId("summary-rate").filter({ hasText: "100%" }).waitFor();
           expect(await summary.getByTestId("summary-checked-in").textContent()).toBe("1");
-          await assertNoHorizontalOverflow(page, `${viewport.name} organizer roster after reload`);
+          await page.getByText(/Participant ID:/i).first().waitFor();
+          await assertNoHorizontalOverflow(page, `${viewport.name} organizer populated roster after reload`);
         } else {
           await summary.getByTestId("summary-rate").filter({ hasText: "100%" }).waitFor();
           expect(await summary.getByTestId("summary-checked-in").textContent()).toBe("1");

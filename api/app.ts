@@ -28,7 +28,7 @@ function readToken(req: Request): string | null {
 function safeUser(row: { id: string | number; email: string; role: Role }): Identity {
   return { id: String(row.id), email: row.email, role: row.role };
 }
-/** F-01 only; role-protected feature write endpoints remain 501 until F-02/F-03. */
+/** Compose authenticated feature routes for F-01–F-09. */
 export function createApp(pool: Pool, options: Options) {
   const app = express();
   app.disable("x-powered-by");
