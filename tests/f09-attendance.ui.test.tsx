@@ -69,7 +69,7 @@ describe("F-09 Part 2: Organizer Attendance Summary UI", () => {
 
     render(<OrganizerRegistrationRoster workshopId="88" />);
 
-    const summaryRegion = await screen.findByRole("region", { name: "Attendance summary" });
+    const summaryRegion = await screen.findByRole("region", { name: "Workshop summary" });
     expect(await within(summaryRegion).findByText("33.33%")).toBeTruthy();
     expect(within(summaryRegion).getByText("10")).toBeTruthy();
     expect(within(summaryRegion).getByText("7")).toBeTruthy();
@@ -92,7 +92,7 @@ describe("F-09 Part 2: Organizer Attendance Summary UI", () => {
     vi.stubGlobal("fetch", fetcher);
 
     const { unmount } = render(<OrganizerRegistrationRoster workshopId="88" />);
-    const summaryRegion = await screen.findByRole("region", { name: "Attendance summary" });
+    const summaryRegion = await screen.findByRole("region", { name: "Workshop summary" });
     expect(await within(summaryRegion).findByText("66.67%")).toBeTruthy();
     expect(within(summaryRegion).queryByText(/pending until workshop ends/i)).toBeNull();
     expect(within(summaryRegion).getByTestId("summary-no-show").textContent).toBe("1");
@@ -125,7 +125,7 @@ describe("F-09 Part 2: Organizer Attendance Summary UI", () => {
     vi.stubGlobal("fetch", zeroFetcher);
 
     render(<OrganizerRegistrationRoster workshopId="89" />);
-    const zeroRegion = await screen.findByRole("region", { name: "Attendance summary" });
+    const zeroRegion = await screen.findByRole("region", { name: "Workshop summary" });
     expect(await within(zeroRegion).findByText("0%")).toBeTruthy();
     expect(within(zeroRegion).getByTestId("summary-remaining").textContent).toBe("5");
     expect(within(zeroRegion).getByTestId("summary-no-show").textContent).toBe("0");
@@ -153,7 +153,7 @@ describe("F-09 Part 2: Organizer Attendance Summary UI", () => {
     // Roster loads while initial summary GET is still pending -> check in immediately
     fireEvent.click(await screen.findByRole("button", { name: "Check in" }));
 
-    const summaryRegion = await screen.findByRole("region", { name: "Attendance summary" });
+    const summaryRegion = await screen.findByRole("region", { name: "Workshop summary" });
     expect(await within(summaryRegion).findByText("66.67%")).toBeTruthy();
 
     // Now resolve the older initial summary GET (33.33%) -> MUST NOT overwrite 66.67%
@@ -176,7 +176,7 @@ describe("F-09 Part 2: Organizer Attendance Summary UI", () => {
 
     render(<OrganizerRegistrationRoster workshopId="88" />);
     expect(await screen.findByText("881")).toBeTruthy();
-    const summaryRegion = await screen.findByRole("region", { name: "Attendance summary" });
+    const summaryRegion = await screen.findByRole("region", { name: "Workshop summary" });
     expect(await within(summaryRegion).findByRole("alert")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Check in" })).toBeTruthy();
   });
@@ -216,7 +216,7 @@ describe("F-09 Part 2: Organizer Attendance Summary UI", () => {
     const { rerender } = render(<OrganizerRegistrationRoster workshopId="88" />);
     rerender(<OrganizerRegistrationRoster workshopId="99" />);
 
-    const summaryRegion = await screen.findByRole("region", { name: "Attendance summary" });
+    const summaryRegion = await screen.findByRole("region", { name: "Workshop summary" });
     expect(await within(summaryRegion).findByText("75%")).toBeTruthy();
     expect(within(summaryRegion).getByTestId("summary-capacity").textContent).toBe("20");
 

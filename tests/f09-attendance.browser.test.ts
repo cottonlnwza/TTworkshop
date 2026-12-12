@@ -241,7 +241,7 @@ describe("F-09 Part 2 Browser E2E & NFR-05 Responsive Viewports", () => {
         await assertNoHorizontalOverflow(page, `${viewport.name} organizer edit`);
 
         await page.goto(`${webOrigin}/organizer/workshops/${activeWorkshopId}/registrations`);
-        const summary = page.locator('section[aria-label="Attendance summary"]');
+        const summary = page.locator('section[aria-label="Workshop summary"]');
         await summary.waitFor();
         await assertNoHorizontalOverflow(page, `${viewport.name} organizer roster + attendance summary`);
 

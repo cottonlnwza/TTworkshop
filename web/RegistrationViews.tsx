@@ -456,7 +456,7 @@ export function OrganizerRegistrationRoster({ workshopId }: { workshopId: string
     <section className="panel" aria-label="Workshop registration roster">
       <h1>Workshop registrations</h1>
       {!error && (
-        <section className="summary-panel" aria-label="Attendance summary">
+        <section className="summary-panel" aria-label="Workshop summary">
           <h2>Attendance summary</h2>
           {summaryLoading && !summary ? <p className="muted">Loading attendance summary...</p> : null}
           {!loading && summaryError ? <p role="alert" className="error">{summaryError}</p> : null}
