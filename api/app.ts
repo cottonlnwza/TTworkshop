@@ -35,7 +35,12 @@ export function createApp(pool: Pool, options: Options) {
   // Must run BEFORE body parsing: malformed JSON can fail in express.json and
   // still requires no-store on all auth & registration/check-in responses (including 400).
   app.use(
-    ["/api/v1/auth", "/api/v1/me/registrations", "/api/v1/organizer/workshops/:workshopId/registrations"],
+    [
+      "/api/v1/auth",
+      "/api/v1/me/registrations",
+      "/api/v1/organizer/workshops/:workshopId/registrations",
+      "/api/v1/organizer/workshops/:workshopId/attendance-summary"
+    ],
     (_req, res, next) => {
       res.setHeader("Cache-Control", "no-store");
       next();

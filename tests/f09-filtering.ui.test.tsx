@@ -6,6 +6,28 @@ import { ParticipantApp } from "../web/ParticipantApp.js";
 import { OrganizerApp } from "../web/OrganizerApp.js";
 import { OrganizerRegistrationRoster } from "../web/RegistrationViews.js";
 
+const defaultSummary = {
+  workshop_id: "77",
+  status: "PUBLISHED",
+  capacity: 10,
+  active_count: 2,
+  cancelled_count: 0,
+  checked_in_count: 1,
+  remaining_seats: 8,
+  no_show_count: 0,
+  attendance_rate_percent: 50,
+  workshop_ended: false
+};
+
+function routeSummary(rosterFetcher: (url: string, init?: RequestInit) => unknown) {
+  return vi.fn((url: string, init?: RequestInit) => {
+    if (String(url).endsWith("/attendance-summary")) {
+      return Promise.resolve({ ok: true, status: 200, json: async () => ({ data: defaultSummary }) });
+    }
+    return rosterFetcher(url, init);
+  });
+}
+
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
@@ -101,7 +123,7 @@ describe("F-09 Filtering UI controls, empty states, and reset (P3-01 / AC-F09-09
       .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ data: [row1], pagination: { next_cursor: "cur-1" } }) })
       .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ data: [row2], pagination: { next_cursor: null } }) })
       .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ data: [row1], pagination: { next_cursor: null } }) });
-    vi.stubGlobal("fetch", fetcher);
+    vi.stubGlobal("fetch", routeSummary(fetcher));
 
     render(<OrganizerRegistrationRoster workshopId="77" />);
     expect(await screen.findByText("901")).toBeTruthy();
@@ -144,7 +166,7 @@ describe("F-09 Filtering UI controls, empty states, and reset (P3-01 / AC-F09-09
       .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ data: checkedInRow }) })
       // 4. Re-fetch filtered roster -> empty now that last matching row was checked in
       .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ data: [], pagination: { next_cursor: null } }) });
-    vi.stubGlobal("fetch", fetcher);
+    vi.stubGlobal("fetch", routeSummary(fetcher));
 
     render(<OrganizerRegistrationRoster workshopId="77" />);
     expect(await screen.findByText("911")).toBeTruthy();
@@ -212,7 +234,7 @@ describe("F-09 Filtering UI controls, empty states, and reset (P3-01 / AC-F09-09
       .mockImplementationOnce(() => resetStalePromise)
       // 6. Reset filters resolves cleanly
       .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ data: [rowInitial], pagination: { next_cursor: null } }) });
-    vi.stubGlobal("fetch", fetcher);
+    vi.stubGlobal("fetch", routeSummary(fetcher));
 
     render(<OrganizerRegistrationRoster workshopId="77" />);
     expect(await screen.findByText("921")).toBeTruthy();
@@ -284,7 +306,7 @@ describe("F-09 Filtering UI controls, empty states, and reset (P3-01 / AC-F09-09
       .mockImplementationOnce(() => staleResetGet1Promise)
       // 5. Authoritative post-commit reconciliation GET for ALL
       .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ data: [checkedInRow], pagination: { next_cursor: null } }) });
-    vi.stubGlobal("fetch", fetcher1);
+    vi.stubGlobal("fetch", routeSummary(fetcher1));
 
     const { unmount } = render(<OrganizerRegistrationRoster workshopId="77" />);
     expect(await screen.findByText("931")).toBeTruthy();
@@ -326,7 +348,7 @@ describe("F-09 Filtering UI controls, empty states, and reset (P3-01 / AC-F09-09
       .mockImplementationOnce(() => post2Promise)
       .mockImplementationOnce(() => staleResetGet2Promise)
       .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ data: [checkedInRow], pagination: { next_cursor: null } }) });
-    vi.stubGlobal("fetch", fetcher2);
+    vi.stubGlobal("fetch", routeSummary(fetcher2));
 
     render(<OrganizerRegistrationRoster workshopId="77" />);
     expect(await screen.findByText("931")).toBeTruthy();
