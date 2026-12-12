@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-import React, { useEffect, useState, type FormEvent } from "react";
+import React, { useEffect, useRef, useState, type FormEvent } from "react";
 
 type WorkshopSummary = {
   id: string; title: string; location: string; starts_at: string;
@@ -102,6 +102,10 @@ export function ParticipantApp() {
   const [selected, setSelected] = useState<Workshop | null>(null);
   const [draftFilters, setDraftFilters] = useState<ParticipantFilters>(DEFAULT_FILTERS);
   const [appliedFilters, setAppliedFilters] = useState<ParticipantFilters>(DEFAULT_FILTERS);
+  const appliedFiltersRef = useRef<ParticipantFilters>(DEFAULT_FILTERS);
+  const listRequestSeqRef = useRef(0);
+  const detailViewSeqRef = useRef(0);
+  const selectedIdRef = useRef<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadingDetails, setLoadingDetails] = useState(false);
   const [registering, setRegistering] = useState(false);
@@ -110,63 +114,110 @@ export function ParticipantApp() {
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
 
-  async function loadWorkshops(filters: ParticipantFilters = appliedFilters) {
+  function cancelDetailView() {
+    detailViewSeqRef.current += 1;
+    selectedIdRef.current = null;
+    setSelected(null);
+    setLoadingDetails(false);
+  }
+
+  async function loadWorkshops(filters: ParticipantFilters = appliedFiltersRef.current) {
+    // R-06: Invalidate any pending detail fetch so stale details cannot reopen over new list results.
+    cancelDetailView();
+    const listSeq = ++listRequestSeqRef.current;
     setLoading(true); setError("");
     try {
       const response = await fetch(buildWorkshopsUrl(filters), { credentials: "same-origin" });
+      if (listSeq !== listRequestSeqRef.current) return;
       const body: unknown = await response.json();
+      if (listSeq !== listRequestSeqRef.current) return;
       if (!response.ok) throw new Error(errorMessage(body, "Unable to load published workshops."));
       if (!body || typeof body !== "object" || !("data" in body) || !Array.isArray(body.data)) {
         throw new Error("Unexpected workshop response.");
       }
       setWorkshops(body.data as WorkshopSummary[]);
     } catch (cause) {
+      if (listSeq !== listRequestSeqRef.current) return;
       setError(cause instanceof Error ? cause.message : "Unable to load published workshops.");
-    } finally { setLoading(false); }
+    } finally {
+      if (listSeq === listRequestSeqRef.current) setLoading(false);
+    }
   }
 
-  useEffect(() => { void loadWorkshops(DEFAULT_FILTERS); }, []);
+  useEffect(() => {
+    void loadWorkshops(DEFAULT_FILTERS);
+    return () => {
+      listRequestSeqRef.current += 1;
+      detailViewSeqRef.current += 1;
+    };
+  }, []);
 
   function applyFilters(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    setSelected(null);
     setSuccess("");
     const nextFilters = { ...draftFilters };
+    appliedFiltersRef.current = nextFilters;
     setAppliedFilters(nextFilters);
     void loadWorkshops(nextFilters);
   }
 
   function resetFilters() {
-    setSelected(null);
     setSuccess("");
+    appliedFiltersRef.current = DEFAULT_FILTERS;
     setDraftFilters(DEFAULT_FILTERS);
     setAppliedFilters(DEFAULT_FILTERS);
     void loadWorkshops(DEFAULT_FILTERS);
   }
 
   async function viewDetails(workshop: WorkshopSummary) {
+    const detailSeq = ++detailViewSeqRef.current;
+    selectedIdRef.current = workshop.id;
     setLoadingDetails(true); setError(""); setSuccess(""); setSelected(null);
     try {
       const response = await fetch(`${api}/workshops/${workshop.id}`, { credentials: "same-origin" });
+      if (detailSeq !== detailViewSeqRef.current) return;
       const body: unknown = await response.json();
+      if (detailSeq !== detailViewSeqRef.current) return;
       if (!response.ok) throw new Error(errorMessage(body, "Unable to load workshop details."));
       if (!body || typeof body !== "object" || !("data" in body)) throw new Error("Unexpected workshop response.");
       setSelected((body as { data: Workshop }).data);
     } catch (cause) {
+      if (detailSeq !== detailViewSeqRef.current) return;
+      selectedIdRef.current = null;
       setError(cause instanceof Error ? cause.message : "Unable to load workshop details.");
-    } finally { setLoadingDetails(false); }
+    } finally {
+      if (detailSeq === detailViewSeqRef.current) setLoadingDetails(false);
+    }
   }
 
-  async function refreshAvailability(workshopId: string): Promise<boolean> {
+  async function refreshAvailability(workshopId: string, expectedDetailSeq: number): Promise<boolean> {
     try {
-      const listResponse = await fetch(buildWorkshopsUrl(appliedFilters), { credentials: "same-origin" });
-      const listBody: unknown = await listResponse.json();
-      if (!listResponse.ok || !listBody || typeof listBody !== "object" ||
-          !("data" in listBody) || !Array.isArray(listBody.data)) return false;
-      setWorkshops(listBody.data as WorkshopSummary[]);
+      // R-06: Always refresh using the latest appliedFiltersRef (never stale closure filters)
+      // and guard against superseding newer list requests.
+      const listSeq = ++listRequestSeqRef.current;
+      const listResponse = await fetch(buildWorkshopsUrl(appliedFiltersRef.current), { credentials: "same-origin" });
+      if (listSeq === listRequestSeqRef.current) {
+        const listBody: unknown = await listResponse.json();
+        if (listSeq === listRequestSeqRef.current) {
+          if (!listResponse.ok || !listBody || typeof listBody !== "object" ||
+              !("data" in listBody) || !Array.isArray(listBody.data)) return false;
+          setWorkshops(listBody.data as WorkshopSummary[]);
+        }
+      }
+
+      // R-06: Only refresh detail state if the user is still viewing the same detail view.
+      if (selectedIdRef.current !== workshopId || detailViewSeqRef.current !== expectedDetailSeq) {
+        return true;
+      }
 
       const detailResponse = await fetch(`${api}/workshops/${workshopId}`, { credentials: "same-origin" });
+      if (selectedIdRef.current !== workshopId || detailViewSeqRef.current !== expectedDetailSeq) {
+        return true;
+      }
       const detailBody: unknown = await detailResponse.json();
+      if (selectedIdRef.current !== workshopId || detailViewSeqRef.current !== expectedDetailSeq) {
+        return true;
+      }
       if (!detailResponse.ok || !detailBody || typeof detailBody !== "object" || !("data" in detailBody)) return false;
       setSelected((detailBody as { data: Workshop }).data);
       return true;
@@ -178,9 +229,11 @@ export function ParticipantApp() {
   async function register() {
     if (!selected || registering || registeredWorkshopIds.has(selected.id) ||
         selected.remaining_seats <= 0 || !selected.registration_open) return;
+    const targetWorkshopId = selected.id;
+    const registerDetailSeq = detailViewSeqRef.current;
     setRegistering(true); setError(""); setSuccess("");
     try {
-      const response = await fetch(`${api}/workshops/${selected.id}/registrations`, {
+      const response = await fetch(`${api}/workshops/${targetWorkshopId}/registrations`, {
         method: "POST", credentials: "same-origin",
         headers: { "Content-Type": "application/json", Origin: window.location.origin }, body: "{}"
       });
@@ -188,21 +241,21 @@ export function ParticipantApp() {
         const body: unknown = await response.json().catch(() => null);
         throw new Error(errorMessage(body, "Registration could not be completed."));
       }
-      setRegisteredWorkshopIds(previous => new Set(previous).add(selected.id));
+      setRegisteredWorkshopIds(previous => new Set(previous).add(targetWorkshopId));
       setSuccess("Registration confirmed · ACTIVE");
       const body: unknown = await response.json().catch(() => null);
       if (body && typeof body === "object" && "data" in body && body.data &&
           typeof body.data === "object" && "id" in body.data && typeof body.data.id === "string") {
         setSuccess(`Registration confirmed · ${body.data.id} · ACTIVE`);
       }
-      const refreshed = await refreshAvailability(selected.id);
+      const refreshed = await refreshAvailability(targetWorkshopId, registerDetailSeq);
       if (!refreshed) {
         setError("Registration succeeded, but availability could not be refreshed. Use Refresh workshops to retry.");
       }
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : "Registration could not be completed.";
       setError(message);
-      await refreshAvailability(selected.id);
+      await refreshAvailability(targetWorkshopId, registerDetailSeq);
     } finally { setRegistering(false); }
   }
 
@@ -298,7 +351,7 @@ export function ParticipantApp() {
           selected.remaining_seats <= 0 || !selected.registration_open} onClick={register}>
           {registering ? "Registering…" : registeredWorkshopIds.has(selected.id) ? "Already registered" : "Register for workshop"}
         </button>
-        <button type="button" className="secondary" onClick={() => { setSelected(null); setError(""); setSuccess(""); }}>Back to workshops</button>
+        <button type="button" className="secondary" onClick={() => { cancelDetailView(); setError(""); setSuccess(""); }}>Back to workshops</button>
       </article> : loadingDetails ? <p role="status">Loading workshop details…</p> : loading ? <p role="status">Loading workshops…</p> : workshops.length === 0 ?
         <p className="muted">{hasActiveFilters(appliedFilters) ? "No workshops match your current filters" : "No published workshops are available right now."}</p> :
         <ul className="workshop-list">{workshops.map(workshop => <li key={workshop.id}>
@@ -308,7 +361,7 @@ export function ParticipantApp() {
           <p><strong>Registration:</strong> {workshop.registration_closed ? "Closed" : workshop.remaining_seats <= 0 ? "Full" : workshop.registration_open ? "Open" : "Closed"}</p>
           <button type="button" onClick={() => { void viewDetails(workshop); }}>View details</button>
         </li>)}</ul>}
-      <button type="button" className="secondary" onClick={() => { setSelected(null); setRegisteredWorkshopIds(new Set()); void loadWorkshops(appliedFilters); }} disabled={loading}>
+      <button type="button" className="secondary" onClick={() => { setRegisteredWorkshopIds(new Set()); void loadWorkshops(appliedFiltersRef.current); }} disabled={loading}>
         Refresh workshops
       </button>
     </section>

@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-import React, { useEffect, useState, type FormEvent } from "react";
+import React, { useEffect, useRef, useState, type FormEvent } from "react";
 
 type Workshop = {
   id: string;
@@ -132,6 +132,8 @@ export function OrganizerApp() {
   const [workshops, setWorkshops] = useState<Workshop[]>([]);
   const [draftFilters, setDraftFilters] = useState<OrganizerFilters>(DEFAULT_ORGANIZER_FILTERS);
   const [appliedFilters, setAppliedFilters] = useState<OrganizerFilters>(DEFAULT_ORGANIZER_FILTERS);
+  const appliedFiltersRef = useRef<OrganizerFilters>(DEFAULT_ORGANIZER_FILTERS);
+  const listRequestSeqRef = useRef(0);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [startEditingPublished, setStartEditingPublished] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -140,10 +142,12 @@ export function OrganizerApp() {
   const [success, setSuccess] = useState("");
 
   useEffect(() => {
-    if (view === "list") fetchWorkshops(appliedFilters);
+    if (view === "list") fetchWorkshops(appliedFiltersRef.current);
+    return () => { listRequestSeqRef.current += 1; };
   }, [view]);
 
-  async function fetchWorkshops(filters: OrganizerFilters = appliedFilters) {
+  async function fetchWorkshops(filters: OrganizerFilters = appliedFiltersRef.current) {
+    const reqId = ++listRequestSeqRef.current;
     setLoading(true);
     setError("");
     try {
@@ -151,24 +155,29 @@ export function OrganizerApp() {
         credentials: "same-origin",
         headers: { "Origin": window.location.origin }
       });
+      if (reqId !== listRequestSeqRef.current) return;
       if (!res.ok) throw new Error("Failed to fetch workshops");
       const data = await res.json();
+      if (reqId !== listRequestSeqRef.current) return;
       setWorkshops(data.data || []);
     } catch {
+      if (reqId !== listRequestSeqRef.current) return;
       setError("Unable to load workshops. Please try again.");
     } finally {
-      setLoading(false);
+      if (reqId === listRequestSeqRef.current) setLoading(false);
     }
   }
 
   function applyOrganizerFilters(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const nextFilters = { ...draftFilters };
+    appliedFiltersRef.current = nextFilters;
     setAppliedFilters(nextFilters);
     void fetchWorkshops(nextFilters);
   }
 
   function resetOrganizerFilters() {
+    appliedFiltersRef.current = DEFAULT_ORGANIZER_FILTERS;
     setDraftFilters(DEFAULT_ORGANIZER_FILTERS);
     setAppliedFilters(DEFAULT_ORGANIZER_FILTERS);
     void fetchWorkshops(DEFAULT_ORGANIZER_FILTERS);

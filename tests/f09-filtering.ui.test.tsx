@@ -406,4 +406,149 @@ describe("F-09 Filtering UI controls, empty states, and reset (P3-01 / AC-F09-09
     expect(toInput.value).toBe("");
     expect(fetcher.mock.calls[3]![0]).toBe("/api/v1/workshops");
   });
+
+  it("R-06 (AC-F09-01/09, FR-15): register -> Back -> Apply new filter refreshes current filter without overwriting Beta with Alpha or reopening departed Alpha detail", async () => {
+    const alphaSummary = {
+      id: "51",
+      title: "Alpha Robotics",
+      location: "Room A1",
+      starts_at: "2026-12-20T10:00:00.000Z",
+      capacity: 5,
+      remaining_seats: 5,
+      registration_open: true
+    };
+    const alphaDetail = {
+      ...alphaSummary,
+      description: "Alpha detail description",
+      ends_at: "2026-12-20T12:00:00.000Z",
+      registration_deadline: null,
+      status: "PUBLISHED"
+    };
+    const betaSummary = {
+      id: "52",
+      title: "Beta Chemistry",
+      location: "Room B2",
+      starts_at: "2026-12-21T10:00:00.000Z",
+      capacity: 8,
+      remaining_seats: 8,
+      registration_open: true
+    };
+
+    let resolveRegisterPost!: (v: unknown) => void;
+    const registerPostPromise = new Promise(resolve => { resolveRegisterPost = resolve; });
+
+    const fetcher = vi.fn()
+      // 1. Initial unfiltered load
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ data: [alphaSummary, betaSummary] }) })
+      // 2. Apply q=Alpha
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ data: [alphaSummary] }) })
+      // 3. View details for Alpha
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ data: alphaDetail }) })
+      // 4. POST /workshops/51/registrations (held)
+      .mockImplementationOnce(() => registerPostPromise)
+      // 5. Back to workshops -> Apply q=Beta -> returns Beta
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ data: [betaSummary] }) })
+      // 6. Post-registration availability refresh MUST fetch current filter q=Beta (NOT stale q=Alpha), and MUST NOT fetch/reopen Alpha detail
+      .mockImplementation(async (url: string) => {
+        if (url === "/api/v1/workshops?q=Beta") {
+          return { ok: true, status: 200, json: async () => ({ data: [betaSummary] }) };
+        }
+        if (url === "/api/v1/workshops?q=Alpha") {
+          return { ok: true, status: 200, json: async () => ({ data: [alphaSummary] }) };
+        }
+        return { ok: true, status: 200, json: async () => ({ data: alphaDetail }) };
+      });
+    vi.stubGlobal("fetch", fetcher);
+
+    render(<ParticipantApp />);
+    expect(await screen.findByText("Alpha Robotics")).toBeTruthy();
+
+    // Filter q=Alpha and open Alpha details
+    fireEvent.change(screen.getByLabelText("Search"), { target: { value: "Alpha" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply filters" }));
+    expect(await screen.findByText("Alpha Robotics")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "View details" }));
+    expect(await screen.findByText("Alpha detail description")).toBeTruthy();
+
+    // Begin Register (POST held), click Back to workshops, change filter to q=Beta and Apply
+    fireEvent.click(screen.getByRole("button", { name: "Register for workshop" }));
+    fireEvent.click(screen.getByRole("button", { name: "Back to workshops" }));
+    fireEvent.change(screen.getByLabelText("Search"), { target: { value: "Beta" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply filters" }));
+    expect(await screen.findByText("Beta Chemistry")).toBeTruthy();
+
+    // Now release successful POST -> refresh MUST query q=Beta, keep Beta visible, and NOT reopen Alpha detail
+    resolveRegisterPost({
+      ok: true,
+      status: 201,
+      json: async () => ({ data: { id: "reg-51", workshop_id: "51", status: "ACTIVE", registered_at: "2026-12-12T10:00:00Z" } })
+    });
+    expect(await screen.findByText(/Registration confirmed .* reg-51 .* ACTIVE/)).toBeTruthy();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(screen.getByText("Beta Chemistry")).toBeTruthy();
+    expect(screen.queryByText("Alpha Robotics")).toBeNull();
+    expect(screen.queryByText("Alpha detail description")).toBeNull();
+    expect(fetcher).toHaveBeenCalledTimes(6);
+    expect(fetcher.mock.calls[5]![0]).toBe("/api/v1/workshops?q=Beta");
+  });
+
+  it("R-06 (AC-F09-01/09, FR-15): delayed viewDetails GET cannot reopen stale detail view after Apply or Reset filters", async () => {
+    const alphaSummary = {
+      id: "61",
+      title: "Alpha Delayed",
+      location: "Room A1",
+      starts_at: "2026-12-20T10:00:00.000Z",
+      capacity: 5,
+      remaining_seats: 5,
+      registration_open: true
+    };
+    const alphaDetail = {
+      ...alphaSummary,
+      description: "Delayed Alpha detail body",
+      ends_at: "2026-12-20T12:00:00.000Z",
+      registration_deadline: null,
+      status: "PUBLISHED"
+    };
+    const betaSummary = {
+      id: "62",
+      title: "Beta Fresh",
+      location: "Room B2",
+      starts_at: "2026-12-21T10:00:00.000Z",
+      capacity: 8,
+      remaining_seats: 8,
+      registration_open: true
+    };
+
+    let resolveDelayedDetail!: (v: unknown) => void;
+    const delayedDetailPromise = new Promise(resolve => { resolveDelayedDetail = resolve; });
+
+    const fetcher = vi.fn()
+      // 1. Initial load
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ data: [alphaSummary, betaSummary] }) })
+      // 2. Delayed viewDetails GET for Alpha
+      .mockImplementationOnce(() => delayedDetailPromise)
+      // 3. Apply q=Beta resolves while detail GET is still pending
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ data: [betaSummary] }) });
+    vi.stubGlobal("fetch", fetcher);
+
+    render(<ParticipantApp />);
+    const detailButtons = await screen.findAllByRole("button", { name: "View details" });
+
+    // Start viewDetails (held), then apply q=Beta
+    fireEvent.click(detailButtons[0]!);
+    fireEvent.change(screen.getByLabelText("Search"), { target: { value: "Beta" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply filters" }));
+    expect(await screen.findByText("Beta Fresh")).toBeTruthy();
+
+    // Release delayed Alpha detail GET -> MUST be discarded and MUST NOT open Alpha detail
+    resolveDelayedDetail({ ok: true, status: 200, json: async () => ({ data: alphaDetail }) });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(screen.queryByText("Delayed Alpha detail body")).toBeNull();
+    expect(screen.getByText("Beta Fresh")).toBeTruthy();
+  });
 });
