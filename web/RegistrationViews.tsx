@@ -222,7 +222,9 @@ export function OrganizerRegistrationRoster({ workshopId }: { workshopId: string
   const [draftFilters, setDraftFilters] = useState<RosterFilters>(DEFAULT_ROSTER_FILTERS);
   const [appliedFilters, setAppliedFilters] = useState<RosterFilters>(DEFAULT_ROSTER_FILTERS);
   const appliedFiltersRef = useRef<RosterFilters>(DEFAULT_ROSTER_FILTERS);
+  const activeWorkshopIdRef = useRef(workshopId);
   const requestSeqRef = useRef(0);
+  const inFlightGetCountRef = useRef(0);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -234,12 +236,14 @@ export function OrganizerRegistrationRoster({ workshopId }: { workshopId: string
 
   async function checkInRegistration(targetId: string) {
     if (checkingInId) return;
+    const targetWorkshopId = workshopId;
+    const preMutationSeq = requestSeqRef.current;
     setCheckingInId(targetId);
     setActionError("");
     setActionMessage("");
     try {
       const response = await fetch(
-        api + "/organizer/workshops/" + encodeURIComponent(workshopId) +
+        api + "/organizer/workshops/" + encodeURIComponent(targetWorkshopId) +
         "/registrations/" + encodeURIComponent(targetId) + "/check-in",
         {
           method: "POST",
@@ -249,6 +253,7 @@ export function OrganizerRegistrationRoster({ workshopId }: { workshopId: string
         }
       );
       const body: unknown = await response.json().catch(() => null);
+      if (activeWorkshopIdRef.current !== targetWorkshopId) return;
       if (!response.ok) {
         if (response.status === 401) {
           setActionError("Your session has expired. Please sign in again.");
@@ -259,14 +264,17 @@ export function OrganizerRegistrationRoster({ workshopId }: { workshopId: string
       }
       setActionMessage("Participant checked in");
       const currentFilters = appliedFiltersRef.current;
-      if (currentFilters.attendance !== "ALL") {
-        // R-01: Re-fetch authoritative filtered membership and reset cursor when attendance filter is active.
+      const hadConcurrentGet = inFlightGetCountRef.current > 0 || requestSeqRef.current !== preMutationSeq;
+      if (currentFilters.attendance !== "ALL" || hadConcurrentGet) {
+        // R-01 / R-01b: Invalidate any pre-mutation GET (including ALL after Reset/Apply)
+        // and re-fetch authoritative post-commit membership with coherent pagination.
         await load(undefined, false, currentFilters);
       } else if (body && typeof body === "object" && "data" in body && body.data) {
         const updated = body.data as RosterRow;
         setRows(previous => previous.map(r => r.registration_id === updated.registration_id ? updated : r));
       }
     } catch {
+      if (activeWorkshopIdRef.current !== targetWorkshopId) return;
       setActionError("Unable to check in participant. Please try again.");
     } finally {
       setCheckingInId(null);
@@ -276,11 +284,15 @@ export function OrganizerRegistrationRoster({ workshopId }: { workshopId: string
   async function load(cursor?: string, append = false, filters: RosterFilters = appliedFiltersRef.current) {
     if (append && loading) return;
     const reqId = ++requestSeqRef.current;
+    inFlightGetCountRef.current += 1;
     if (append) {
       setLoadingMore(true);
     } else {
       setLoading(true);
       setLoadingMore(false);
+      // R-01b / R-02: Clear stale rows and cursor immediately on replacement loads
+      // so stale items cannot be clicked or paginated while new results are loading.
+      setRows([]);
       setNextCursor(null);
     }
     setError("");
@@ -313,6 +325,7 @@ export function OrganizerRegistrationRoster({ workshopId }: { workshopId: string
       setRows([]);
       setNextCursor(null);
     } finally {
+      inFlightGetCountRef.current = Math.max(0, inFlightGetCountRef.current - 1);
       if (reqId === requestSeqRef.current) {
         setLoading(false);
         setLoadingMore(false);
@@ -321,6 +334,7 @@ export function OrganizerRegistrationRoster({ workshopId }: { workshopId: string
   }
 
   useEffect(() => {
+    activeWorkshopIdRef.current = workshopId;
     appliedFiltersRef.current = DEFAULT_ROSTER_FILTERS;
     setDraftFilters(DEFAULT_ROSTER_FILTERS);
     setAppliedFilters(DEFAULT_ROSTER_FILTERS);
@@ -401,7 +415,7 @@ export function OrganizerRegistrationRoster({ workshopId }: { workshopId: string
           ) : row.status === "ACTIVE" ? (
             <button
               type="button"
-              disabled={checkingInId !== null}
+              disabled={checkingInId !== null || loading}
               onClick={() => { void checkInRegistration(row.registration_id); }}
             >
               {checkingInId === row.registration_id ? "Checking in..." : "Check in"}

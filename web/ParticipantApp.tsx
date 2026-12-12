@@ -78,8 +78,15 @@ function errorMessage(body: unknown, fallback: string): string {
 }
 
 function displayTime(value: string): string {
-  // Preserve the explicit offset; this feature does not guess the unselected university timezone.
-  return value.replace("T", " ").replace(/\.\d{3}Z$/, "Z");
+  // DEC-04 §3 (R-05): Display timestamps in the same configured VITE_UNIVERSITY_TIMEZONE
+  // used by the From/To date-filter inputs, alongside the canonical UTC instant.
+  const utcText = value.replace("T", " ").replace(/\.\d{3}Z$/, "Z");
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return utcText;
+  const parts = universityDateParts.formatToParts(date);
+  const get = (type: string) => parts.find(part => part.type === type)?.value ?? "";
+  const localText = `${get("year")}-${get("month")}-${get("day")} ${get("hour")}:${get("minute")}`;
+  return `${localText} ${UNIVERSITY_TZ} / ${utcText}`;
 }
 
 export function ParticipantApp() {
@@ -247,7 +254,7 @@ export function ParticipantApp() {
               </select>
             </div>
             <div>
-              <label htmlFor="participant-from">From</label>
+              <label htmlFor="participant-from">From ({UNIVERSITY_TZ})</label>
               <input
                 id="participant-from"
                 type="datetime-local"
@@ -256,7 +263,7 @@ export function ParticipantApp() {
               />
             </div>
             <div>
-              <label htmlFor="participant-to">To</label>
+              <label htmlFor="participant-to">To ({UNIVERSITY_TZ})</label>
               <input
                 id="participant-to"
                 type="datetime-local"

@@ -252,4 +252,158 @@ describe("F-09 Filtering UI controls, empty states, and reset (P3-01 / AC-F09-09
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.getByText("921")).toBeTruthy();
   });
+
+  it("R-01b (AC-F09-02/09): invalidates pre-mutation Reset GET when Check-in POST commits first, and reconciles ALL roster in both POST/GET orders", async () => {
+    const uncheckedRow = {
+      registration_id: "931",
+      participant_id: "81",
+      status: "ACTIVE",
+      registered_at: "2026-12-10T09:00:00.000000Z",
+      cancelled_at: null,
+      checked_in_at: null
+    };
+    const checkedInRow = {
+      ...uncheckedRow,
+      checked_in_at: "2026-12-15T10:20:00.000000Z"
+    };
+
+    // Order 1: POST commits BEFORE stale Reset-to-ALL GET resolves -> stale GET must NOT overwrite checked-in state
+    let resolvePost1!: (v: unknown) => void;
+    const post1Promise = new Promise(resolve => { resolvePost1 = resolve; });
+    let resolveStaleResetGet1!: (v: unknown) => void;
+    const staleResetGet1Promise = new Promise(resolve => { resolveStaleResetGet1 = resolve; });
+
+    const fetcher1 = vi.fn()
+      // 1. Initial unfiltered load
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ data: [uncheckedRow], pagination: { next_cursor: null } }) })
+      // 2. Apply ACTIVE + NOT_CHECKED_IN
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ data: [uncheckedRow], pagination: { next_cursor: null } }) })
+      // 3. Check-in POST (held)
+      .mockImplementationOnce(() => post1Promise)
+      // 4. Reset filters to ALL (pre-mutation unchecked snapshot, held)
+      .mockImplementationOnce(() => staleResetGet1Promise)
+      // 5. Authoritative post-commit reconciliation GET for ALL
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ data: [checkedInRow], pagination: { next_cursor: null } }) });
+    vi.stubGlobal("fetch", fetcher1);
+
+    const { unmount } = render(<OrganizerRegistrationRoster workshopId="77" />);
+    expect(await screen.findByText("931")).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText("Status"), { target: { value: "ACTIVE" } });
+    fireEvent.change(screen.getByLabelText("Attendance"), { target: { value: "NOT_CHECKED_IN" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply filters" }));
+    expect(await screen.findByRole("button", { name: "Check in" })).toBeTruthy();
+
+    // Click Check in (POST pending), then click Reset filters (GET pending; stale rows cleared during replacement)
+    fireEvent.click(screen.getByRole("button", { name: "Check in" }));
+    fireEvent.click(screen.getByRole("button", { name: "Reset filters" }));
+    expect(screen.queryByRole("button", { name: "Check in" })).toBeNull();
+
+    // Resolve POST first -> triggers authoritative post-commit GET (#5) and invalidates stale GET (#4)
+    resolvePost1({ ok: true, status: 200, json: async () => ({ data: checkedInRow }) });
+    expect(await screen.findByText(/Checked in \(/i)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Check in" })).toBeNull();
+
+    // Release stale pre-mutation Reset GET (#4) LAST -> MUST be discarded and NOT re-enable Check in
+    resolveStaleResetGet1({ ok: true, status: 200, json: async () => ({ data: [uncheckedRow], pagination: { next_cursor: null } }) });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(screen.queryByRole("button", { name: "Check in" })).toBeNull();
+    expect(screen.getByText(/Checked in \(/i)).toBeTruthy();
+    expect(fetcher1).toHaveBeenCalledTimes(5);
+    expect(fetcher1.mock.calls[4]![0]).toBe("/api/v1/organizer/workshops/77/registrations");
+    unmount();
+
+    // Order 2: Stale Reset-to-ALL GET resolves BEFORE POST commits -> POST still reconciles ALL roster
+    let resolvePost2!: (v: unknown) => void;
+    const post2Promise = new Promise(resolve => { resolvePost2 = resolve; });
+    let resolveStaleResetGet2!: (v: unknown) => void;
+    const staleResetGet2Promise = new Promise(resolve => { resolveStaleResetGet2 = resolve; });
+
+    const fetcher2 = vi.fn()
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ data: [uncheckedRow], pagination: { next_cursor: null } }) })
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ data: [uncheckedRow], pagination: { next_cursor: null } }) })
+      .mockImplementationOnce(() => post2Promise)
+      .mockImplementationOnce(() => staleResetGet2Promise)
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ data: [checkedInRow], pagination: { next_cursor: null } }) });
+    vi.stubGlobal("fetch", fetcher2);
+
+    render(<OrganizerRegistrationRoster workshopId="77" />);
+    expect(await screen.findByText("931")).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText("Status"), { target: { value: "ACTIVE" } });
+    fireEvent.change(screen.getByLabelText("Attendance"), { target: { value: "NOT_CHECKED_IN" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply filters" }));
+    expect(await screen.findByRole("button", { name: "Check in" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Check in" }));
+    fireEvent.click(screen.getByRole("button", { name: "Reset filters" }));
+
+    // Stale Reset GET resolves BEFORE POST -> row appears but Check in stays disabled while POST is in flight
+    resolveStaleResetGet2({ ok: true, status: 200, json: async () => ({ data: [uncheckedRow], pagination: { next_cursor: null } }) });
+    const pendingBtn = await screen.findByRole("button", { name: /Checking in/i }) as HTMLButtonElement;
+    expect(pendingBtn.disabled).toBe(true);
+
+    // POST now commits -> reconciles ALL roster so Checked in renders and Check in button disappears
+    resolvePost2({ ok: true, status: 200, json: async () => ({ data: checkedInRow }) });
+    expect(await screen.findByText(/Checked in \(/i)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Check in/i })).toBeNull();
+    expect(fetcher2).toHaveBeenCalledTimes(5);
+  });
+
+  it("R-05 (AC-F09-01/09, DEC-04): ParticipantApp displays university timezone consistently with labeled From/To controls, sends exact UTC boundaries, handles invalid range, and resets", async () => {
+    const sample = {
+      id: "41",
+      title: "Bangkok Timezone Workshop",
+      location: "Room BKK",
+      starts_at: "2026-12-20T10:00:00.000Z", // 17:00 Asia/Bangkok
+      capacity: 10,
+      remaining_seats: 8,
+      registration_open: true
+    };
+    const fetcher = vi.fn()
+      // 1. Initial load
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ data: [sample] }) })
+      // 2. Inclusive From/To boundary at 17:00 Asia/Bangkok -> 10:00:00.000Z
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ data: [sample] }) })
+      // 3. Invalid reversed range -> 400 VALIDATION
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 400,
+        json: async () => ({ error: { code: "VALIDATION", message: "Filter 'from' cannot be later than 'to'" } })
+      })
+      // 4. Reset -> unfiltered
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ data: [sample] }) });
+    vi.stubGlobal("fetch", fetcher);
+
+    render(<ParticipantApp />);
+    // Schedule displays configured university timezone (17:00 Asia/Bangkok) matching From/To labels
+    expect((await screen.findAllByText(/2026-12-20 17:00 Asia\/Bangkok/)).length).toBeGreaterThanOrEqual(1);
+
+    const fromInput = screen.getByLabelText("From (Asia/Bangkok)") as HTMLInputElement;
+    const toInput = screen.getByLabelText("To (Asia/Bangkok)") as HTMLInputElement;
+
+    // Enter visible university time 2026-12-20T17:00 for both inclusive bounds
+    fireEvent.change(fromInput, { target: { value: "2026-12-20T17:00" } });
+    fireEvent.change(toInput, { target: { value: "2026-12-20T17:00" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply filters" }));
+
+    expect(await screen.findByText("Bangkok Timezone Workshop")).toBeTruthy();
+    expect(fetcher.mock.calls[1]![0]).toBe(
+      "/api/v1/workshops?from=2026-12-20T10%3A00%3A00.000Z&to=2026-12-20T10%3A00%3A00.000Z"
+    );
+
+    // Reversed range -> displays 400 VALIDATION alert
+    fireEvent.change(fromInput, { target: { value: "2026-12-20T18:00" } });
+    fireEvent.change(toInput, { target: { value: "2026-12-20T17:00" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply filters" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("Filter 'from' cannot be later than 'to'");
+
+    // Reset clears inputs, clears error, and reloads unfiltered workshops
+    fireEvent.click(screen.getByRole("button", { name: "Reset filters" }));
+    expect(await screen.findByText("Bangkok Timezone Workshop")).toBeTruthy();
+    expect(fromInput.value).toBe("");
+    expect(toInput.value).toBe("");
+    expect(fetcher.mock.calls[3]![0]).toBe("/api/v1/workshops");
+  });
 });

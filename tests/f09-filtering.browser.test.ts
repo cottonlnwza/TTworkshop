@@ -286,4 +286,47 @@ describe("F-09 Filtering Browser E2E (P3-01)", () => {
       await orgCtx.close();
     }
   }, 45000);
+
+  it("R-05 Browser E2E: Participant copies visible university-timezone schedule into labeled From/To inclusive filters, sees exact match, handles invalid range, and resets", async () => {
+    const orgRow = await pool.query<{ id: string }>("SELECT id::text AS id FROM users WHERE email=$1", [organizerEmail]);
+    await pool.query(
+      `INSERT INTO workshops(owner_user_id,title,description,location,starts_at,ends_at,capacity,registration_deadline,registration_closed,status)
+       VALUES
+         ($1,'Bangkok Target Session','Exact boundary target','Room TZ1','2026-12-20T10:00:00Z','2026-12-20T12:00:00Z',5,NULL,false,'PUBLISHED'),
+         ($1,'Later December Session','Outside range','Room TZ2','2026-12-25T10:00:00Z','2026-12-25T12:00:00Z',5,NULL,false,'PUBLISHED')`,
+      [orgRow.rows[0]!.id]
+    );
+
+    const partCtx = await browser.newContext();
+    const partPage = await partCtx.newPage();
+    try {
+      await partPage.goto(webOrigin);
+      await partPage.fill('input[type="email"]', participantEmail);
+      await partPage.fill('input[type="password"]', password);
+      await partPage.click('button:has-text("Sign in")');
+
+      await partPage.getByText("Bangkok Target Session").waitFor();
+      await partPage.getByText(/2026-12-20 17:00 Asia\/Bangkok/).first().waitFor();
+
+      // Fill visible Asia/Bangkok time 2026-12-20T17:00 into labeled From/To controls
+      await partPage.getByLabel("From (Asia/Bangkok)").fill("2026-12-20T17:00");
+      await partPage.getByLabel("To (Asia/Bangkok)").fill("2026-12-20T17:00");
+      await partPage.getByRole("button", { name: "Apply filters" }).click();
+
+      await partPage.getByText("Bangkok Target Session").waitFor();
+      await partPage.waitForFunction(() => !document.body.textContent?.includes("Later December Session"));
+
+      // Enter reversed invalid range -> real backend returns 400 VALIDATION alert
+      await partPage.getByLabel("From (Asia/Bangkok)").fill("2026-12-20T18:00");
+      await partPage.getByLabel("To (Asia/Bangkok)").fill("2026-12-20T17:00");
+      await partPage.getByRole("button", { name: "Apply filters" }).click();
+      await partPage.getByRole("alert").getByText(/cannot be later than/i).waitFor();
+
+      // Reset -> clears inputs and restores both workshops
+      await partPage.getByRole("button", { name: "Reset filters" }).click();
+      await partPage.getByText("Later December Session").waitFor();
+    } finally {
+      await partCtx.close();
+    }
+  }, 45000);
 });
