@@ -4,6 +4,28 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { OrganizerRegistrationRoster, ParticipantRegistrationViews } from "../web/RegistrationViews.js";
 
+const defaultSummary = {
+  workshop_id: "71",
+  status: "PUBLISHED",
+  capacity: 10,
+  active_count: 2,
+  cancelled_count: 1,
+  checked_in_count: 1,
+  remaining_seats: 8,
+  no_show_count: 0,
+  attendance_rate_percent: 50,
+  workshop_ended: false
+};
+
+function routeSummary(rosterFetcher: (url: string, init?: RequestInit) => unknown) {
+  return vi.fn((url: string, init?: RequestInit) => {
+    if (String(url).endsWith("/attendance-summary")) {
+      return Promise.resolve({ ok: true, status: 200, json: async () => ({ data: defaultSummary }) });
+    }
+    return rosterFetcher(url, init);
+  });
+}
+
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
@@ -56,7 +78,7 @@ describe("F-08 Event Check-in UI states", () => {
         status: 200,
         json: async () => ({ data: checkedIn101 })
       });
-    vi.stubGlobal("fetch", fetcher);
+    vi.stubGlobal("fetch", routeSummary(fetcher));
 
     render(<OrganizerRegistrationRoster workshopId="71" />);
     // Only 1 Check in button (for row 101; row 102 is already checked in, row 103 is CANCELLED)
@@ -149,7 +171,7 @@ describe("F-08 Event Check-in UI states", () => {
         status: 200,
         json: async () => ({ data: { ...row2, checked_in_at: "2026-12-15T10:12:00.000000Z" } })
       });
-    vi.stubGlobal("fetch", fetcher);
+    vi.stubGlobal("fetch", routeSummary(fetcher));
 
     render(<OrganizerRegistrationRoster workshopId="71" />);
     const buttons = await screen.findAllByRole("button", { name: "Check in" }) as HTMLButtonElement[];

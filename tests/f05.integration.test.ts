@@ -405,8 +405,14 @@ describe("F-05 Registration Cancellation & Re-registration Integration", () => {
     expect(reRegLate.body.error.code).toBe("DEADLINE_PASSED");
 
     // (c) 10 concurrent Participants (Participant A re-registering + 9 others) race for the single freed seat
+    // Use a distinct non-overlapping slot from wFull (where Participant B stays ACTIVE) so BR-05b does not
+    // produce a 1-in-10 SCHEDULE_CONFLICT if Participant B acquires the lock before another racer fills wRace.
     fakeNow = new Date("2026-11-23T10:00:00.000Z");
-    const wRace = await seedWorkshop({ capacity: 1 });
+    const wRace = await seedWorkshop({
+      capacity: 1,
+      startsAt: "2026-12-12T10:00:00Z",
+      endsAt: "2026-12-12T12:00:00Z"
+    });
     const regRaceA = await request(app)
       .post(`/api/v1/workshops/${wRace}/registrations`)
       .set("Origin", origin).set("Cookie", cookieA).send({});

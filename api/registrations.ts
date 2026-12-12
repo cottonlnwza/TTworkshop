@@ -264,6 +264,81 @@ export function createRegistrationRouter(
       });
     });
 
+  // GET /api/v1/organizer/workshops/:id/attendance-summary (F-09 / FR-14, BR-15, DEC-09)
+  router.get("/organizer/workshops/:id/attendance-summary", noStore, requireOrganizer,
+    async (req: Request, res: Response) => {
+      const workshopId = Array.isArray(req.params.id) ? req.params.id[0] ?? "" : req.params.id;
+      if (!validId(workshopId)) return res.status(404).json(fail("NOT_FOUND", "Workshop not found"));
+      const identity = (req as Request & { identity?: { id: string } }).identity;
+      if (!identity) return res.status(500).json(fail("INTERNAL", "Internal error"));
+
+      const result = await pool.query<{
+        workshop_id: string;
+        status: string;
+        capacity: number | null;
+        active_count: number;
+        cancelled_count: number;
+        checked_in_count: number;
+        remaining_seats: number;
+        workshop_ended: boolean;
+        no_show_count: number;
+        attendance_rate_percent: number;
+      }>(
+        `SELECT w.id::text AS workshop_id,
+                w.status::text AS status,
+                w.capacity::int AS capacity,
+                COUNT(r.id) FILTER (WHERE r.status = 'ACTIVE')::int AS active_count,
+                COUNT(r.id) FILTER (WHERE r.status = 'CANCELLED')::int AS cancelled_count,
+                COUNT(r.id) FILTER (WHERE r.status = 'ACTIVE' AND r.checked_in_at IS NOT NULL)::int AS checked_in_count,
+                GREATEST(COALESCE(w.capacity, 0) - COUNT(r.id) FILTER (WHERE r.status = 'ACTIVE')::int, 0)::int AS remaining_seats,
+                (w.ends_at IS NOT NULL AND $3::timestamptz > w.ends_at) AS workshop_ended,
+                CASE
+                  WHEN (w.ends_at IS NOT NULL AND $3::timestamptz > w.ends_at)
+                  THEN GREATEST(
+                    COUNT(r.id) FILTER (WHERE r.status = 'ACTIVE')::int -
+                    COUNT(r.id) FILTER (WHERE r.status = 'ACTIVE' AND r.checked_in_at IS NOT NULL)::int,
+                    0
+                  )::int
+                  ELSE 0
+                END AS no_show_count,
+                CASE
+                  WHEN COUNT(r.id) FILTER (WHERE r.status = 'ACTIVE') = 0
+                  THEN 0::double precision
+                  ELSE ROUND(
+                    (COUNT(r.id) FILTER (WHERE r.status = 'ACTIVE' AND r.checked_in_at IS NOT NULL)::numeric /
+                     COUNT(r.id) FILTER (WHERE r.status = 'ACTIVE')::numeric) * 100,
+                    2
+                  )::double precision
+                END AS attendance_rate_percent
+         FROM workshops w
+         LEFT JOIN registrations r ON r.workshop_id = w.id
+         WHERE w.id = $1 AND w.owner_user_id = $2
+         GROUP BY w.id`,
+        [workshopId, identity.id, now().toISOString()]
+      );
+
+      const row = result.rows[0];
+      if (!row) return res.status(404).json(fail("NOT_FOUND", "Workshop not found"));
+      if (row.status !== "PUBLISHED") {
+        return res.status(409).json(fail("INVALID_STATE", "Attendance summary is only available for published workshops"));
+      }
+
+      res.status(200).json({
+        data: {
+          workshop_id: row.workshop_id,
+          status: row.status,
+          capacity: Number(row.capacity ?? 0),
+          active_count: Number(row.active_count),
+          cancelled_count: Number(row.cancelled_count),
+          checked_in_count: Number(row.checked_in_count),
+          remaining_seats: Number(row.remaining_seats),
+          no_show_count: Number(row.no_show_count),
+          attendance_rate_percent: Number(row.attendance_rate_percent),
+          workshop_ended: Boolean(row.workshop_ended)
+        }
+      });
+    });
+
   // POST /api/v1/organizer/workshops/:workshopId/registrations/:registrationId/check-in (F-08 / BR-14 / DEC-09)
   router.post("/organizer/workshops/:workshopId/registrations/:registrationId/check-in",
     noStore, requireOrganizer, requireOrigin, async (req: Request, res: Response, next) => {

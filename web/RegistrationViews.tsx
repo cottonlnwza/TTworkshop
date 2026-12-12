@@ -16,6 +16,18 @@ type RosterRow = {
   cancelled_at?: string | null;
   checked_in_at?: string | null;
 };
+type AttendanceSummary = {
+  workshop_id: string;
+  status: string;
+  capacity: number;
+  active_count: number;
+  cancelled_count: number;
+  checked_in_count: number;
+  remaining_seats: number;
+  no_show_count: number;
+  attendance_rate_percent: number;
+  workshop_ended: boolean;
+};
 type ViewError = "expired" | "forbidden" | "unavailable" | "general";
 const api = "/api/v1";
 
@@ -217,8 +229,34 @@ function hasRosterFilters(filters: RosterFilters): boolean {
   return filters.status !== "ALL" || filters.attendance !== "ALL";
 }
 
+function parseAttendanceSummary(body: unknown): AttendanceSummary | null {
+  if (!body || typeof body !== "object" || !("data" in body)) return null;
+  const data = (body as { data: unknown }).data;
+  if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+  const candidate = data as Record<string, unknown>;
+  if (
+    typeof candidate.workshop_id !== "string" ||
+    typeof candidate.status !== "string" ||
+    typeof candidate.capacity !== "number" ||
+    typeof candidate.active_count !== "number" ||
+    typeof candidate.cancelled_count !== "number" ||
+    typeof candidate.checked_in_count !== "number" ||
+    typeof candidate.remaining_seats !== "number" ||
+    typeof candidate.no_show_count !== "number" ||
+    typeof candidate.attendance_rate_percent !== "number" ||
+    typeof candidate.workshop_ended !== "boolean"
+  ) {
+    return null;
+  }
+  return candidate as unknown as AttendanceSummary;
+}
+
 export function OrganizerRegistrationRoster({ workshopId }: { workshopId: string }) {
   const [rows, setRows] = useState<RosterRow[]>([]);
+  const [summary, setSummary] = useState<AttendanceSummary | null>(null);
+  const [summaryLoading, setSummaryLoading] = useState(true);
+  const [summaryError, setSummaryError] = useState("");
+  const summarySeqRef = useRef(0);
   const [draftFilters, setDraftFilters] = useState<RosterFilters>(DEFAULT_ROSTER_FILTERS);
   const [appliedFilters, setAppliedFilters] = useState<RosterFilters>(DEFAULT_ROSTER_FILTERS);
   const appliedFiltersRef = useRef<RosterFilters>(DEFAULT_ROSTER_FILTERS);
@@ -233,6 +271,44 @@ export function OrganizerRegistrationRoster({ workshopId }: { workshopId: string
   const [actionError, setActionError] = useState("");
   const [error, setError] = useState("");
   const [errorKind, setErrorKind] = useState<ViewError | null>(null);
+
+  async function loadSummary(targetWorkshopId: string = workshopId) {
+    const seq = ++summarySeqRef.current;
+    setSummaryLoading(true);
+    setSummaryError("");
+    try {
+      const response = await fetch(
+        api + "/organizer/workshops/" + encodeURIComponent(targetWorkshopId) + "/attendance-summary",
+        { credentials: "same-origin" }
+      );
+      if (seq !== summarySeqRef.current || activeWorkshopIdRef.current !== targetWorkshopId) return;
+      if (!response.ok) {
+        const failure = errorForStatus(response.status);
+        setSummary(null);
+        setSummaryError(
+          response.status === 409
+            ? "Attendance summary is only available for published workshops."
+            : failure.kind === "unavailable"
+              ? "Attendance summary is unavailable."
+              : failure.message
+        );
+        return;
+      }
+      const body: unknown = await response.json();
+      if (seq !== summarySeqRef.current || activeWorkshopIdRef.current !== targetWorkshopId) return;
+      const parsed = parseAttendanceSummary(body);
+      if (!parsed) throw new Error("Unexpected summary response");
+      setSummary(parsed);
+    } catch {
+      if (seq !== summarySeqRef.current || activeWorkshopIdRef.current !== targetWorkshopId) return;
+      setSummary(null);
+      setSummaryError("Unable to load attendance summary. Please try again.");
+    } finally {
+      if (seq === summarySeqRef.current && activeWorkshopIdRef.current === targetWorkshopId) {
+        setSummaryLoading(false);
+      }
+    }
+  }
 
   async function checkInRegistration(targetId: string) {
     if (checkingInId) return;
@@ -268,10 +344,16 @@ export function OrganizerRegistrationRoster({ workshopId }: { workshopId: string
       if (currentFilters.attendance !== "ALL" || hadConcurrentGet) {
         // R-01 / R-01b: Invalidate any pre-mutation GET (including ALL after Reset/Apply)
         // and re-fetch authoritative post-commit membership with coherent pagination.
-        await load(undefined, false, currentFilters);
-      } else if (body && typeof body === "object" && "data" in body && body.data) {
-        const updated = body.data as RosterRow;
-        setRows(previous => previous.map(r => r.registration_id === updated.registration_id ? updated : r));
+        await Promise.all([
+          load(undefined, false, currentFilters),
+          loadSummary(targetWorkshopId)
+        ]);
+      } else {
+        if (body && typeof body === "object" && "data" in body && body.data) {
+          const updated = body.data as RosterRow;
+          setRows(previous => previous.map(r => r.registration_id === updated.registration_id ? updated : r));
+        }
+        await loadSummary(targetWorkshopId);
       }
     } catch {
       if (activeWorkshopIdRef.current !== targetWorkshopId) return;
@@ -309,6 +391,12 @@ export function OrganizerRegistrationRoster({ workshopId }: { workshopId: string
         setErrorKind(failure.kind);
         setRows([]);
         setNextCursor(null);
+        if (response.status === 401 || response.status === 403 || response.status === 404) {
+          summarySeqRef.current += 1;
+          setSummary(null);
+          setSummaryError("");
+          setSummaryLoading(false);
+        }
         return;
       }
       const body: unknown = await response.json();
@@ -338,8 +426,14 @@ export function OrganizerRegistrationRoster({ workshopId }: { workshopId: string
     appliedFiltersRef.current = DEFAULT_ROSTER_FILTERS;
     setDraftFilters(DEFAULT_ROSTER_FILTERS);
     setAppliedFilters(DEFAULT_ROSTER_FILTERS);
+    setSummary(null);
+    setSummaryError("");
     void load(undefined, false, DEFAULT_ROSTER_FILTERS);
-    return () => { requestSeqRef.current += 1; };
+    void loadSummary(workshopId);
+    return () => {
+      requestSeqRef.current += 1;
+      summarySeqRef.current += 1;
+    };
   }, [workshopId]);
 
   function applyRosterFilters(e: FormEvent<HTMLFormElement>) {
@@ -361,6 +455,49 @@ export function OrganizerRegistrationRoster({ workshopId }: { workshopId: string
     <ViewHeader title="Organizer roster" backHref="/" backLabel="Back to workshops" />
     <section className="panel" aria-label="Workshop registration roster">
       <h1>Workshop registrations</h1>
+      {!error && (
+        <section className="summary-panel" aria-label="Workshop summary">
+          <h2>Attendance summary</h2>
+          {summaryLoading && !summary ? <p className="muted">Loading attendance summary...</p> : null}
+          {!loading && summaryError ? <p role="alert" className="error">{summaryError}</p> : null}
+          {summary && (
+            <dl className="summary-grid">
+              <div className="summary-item">
+                <dt>Capacity</dt>
+                <dd data-testid="summary-capacity">{summary.capacity}</dd>
+              </div>
+              <div className="summary-item">
+                <dt>Active</dt>
+                <dd data-testid="summary-active">{summary.active_count}</dd>
+              </div>
+              <div className="summary-item">
+                <dt>Remaining seats</dt>
+                <dd data-testid="summary-remaining">{summary.remaining_seats}</dd>
+              </div>
+              <div className="summary-item">
+                <dt>Cancelled</dt>
+                <dd data-testid="summary-cancelled">{summary.cancelled_count}</dd>
+              </div>
+              <div className="summary-item">
+                <dt>Checked-in</dt>
+                <dd data-testid="summary-checked-in">{summary.checked_in_count}</dd>
+              </div>
+              <div className="summary-item">
+                <dt>No-show</dt>
+                <dd data-testid="summary-no-show">
+                  {summary.workshop_ended
+                    ? summary.no_show_count
+                    : `${summary.no_show_count} (pending until workshop ends)`}
+                </dd>
+              </div>
+              <div className="summary-item">
+                <dt>Attendance rate</dt>
+                <dd data-testid="summary-rate">{`${summary.attendance_rate_percent}%`}</dd>
+              </div>
+            </dl>
+          )}
+        </section>
+      )}
       <form className="filter-form" onSubmit={applyRosterFilters} aria-label="Filter workshop registrations">
         <div className="filter-grid">
           <div>
