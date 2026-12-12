@@ -36,7 +36,8 @@ export function parseSearchPattern(raw: unknown): ParseResult<string | null> {
 
 type ParsedIsoInstant = {
   raw: string;
-  epochNanos: bigint;
+  utcSeconds: bigint;
+  fracDigits: string;
 };
 
 export function parseIsoOffsetTimestamp(value: string): ParsedIsoInstant | null {
@@ -68,14 +69,23 @@ export function parseIsoOffsetTimestamp(value: string): ParsedIsoInstant | null 
   ) {
     return null;
   }
-  const baseMs = Date.UTC(year, month - 1, day, hour, minute, second);
+  // Use setUTCFullYear (never Date.UTC) so years 0001-0099 are NOT mapped to 1901-1999 (R-03).
+  const utcDate = new Date(0);
+  utcDate.setUTCFullYear(year, month - 1, day);
+  utcDate.setUTCHours(hour, minute, second, 0);
+  const baseMs = utcDate.getTime();
   if (Number.isNaN(baseMs)) return null;
   const offsetSign = tzText === "Z" ? 0n : signText === "+" ? 1n : -1n;
-  const offsetMs = offsetSign * BigInt((offsetHour * 60 + offsetMinute) * 60 * 1000);
-  const utcMs = BigInt(baseMs) - offsetMs;
-  const nanosText = (fracText ?? "").slice(0, 9).padEnd(9, "0");
-  const epochNanos = utcMs * 1_000_000n + BigInt(nanosText);
-  return { raw: value, epochNanos };
+  const offsetSeconds = offsetSign * BigInt((offsetHour * 60 + offsetMinute) * 60);
+  const utcSeconds = BigInt(Math.trunc(baseMs / 1000)) - offsetSeconds;
+  return { raw: value, utcSeconds, fracDigits: fracText ?? "" };
+}
+
+function isInstantAfter(a: ParsedIsoInstant, b: ParsedIsoInstant): boolean {
+  if (a.utcSeconds !== b.utcSeconds) return a.utcSeconds > b.utcSeconds;
+  const maxLen = Math.max(a.fracDigits.length, b.fracDigits.length);
+  if (maxLen === 0) return false;
+  return a.fracDigits.padEnd(maxLen, "0") > b.fracDigits.padEnd(maxLen, "0");
 }
 
 export type ParticipantWorkshopFilters = {
@@ -96,7 +106,7 @@ export function parseParticipantWorkshopFilters(
   const availStr = readOptionalString(query.availability, "availability");
   if (!availStr.ok) return availStr;
   let availability: ParticipantAvailabilityFilter = "all";
-  if (availStr.value !== undefined && availStr.value !== "") {
+  if (availStr.value !== undefined) {
     if (!VALID_AVAILABILITY.has(availStr.value as ParticipantAvailabilityFilter)) {
       return { ok: false, message: "Availability must be one of: all, open, full, closed" };
     }
@@ -109,7 +119,7 @@ export function parseParticipantWorkshopFilters(
   if (!toStr.ok) return toStr;
 
   let parsedFrom: ParsedIsoInstant | null = null;
-  if (fromStr.value !== undefined && fromStr.value !== "") {
+  if (fromStr.value !== undefined) {
     parsedFrom = parseIsoOffsetTimestamp(fromStr.value);
     if (!parsedFrom) {
       return { ok: false, message: "Filter 'from' must be a valid ISO 8601 date-time with an explicit offset" };
@@ -117,14 +127,14 @@ export function parseParticipantWorkshopFilters(
   }
 
   let parsedTo: ParsedIsoInstant | null = null;
-  if (toStr.value !== undefined && toStr.value !== "") {
+  if (toStr.value !== undefined) {
     parsedTo = parseIsoOffsetTimestamp(toStr.value);
     if (!parsedTo) {
       return { ok: false, message: "Filter 'to' must be a valid ISO 8601 date-time with an explicit offset" };
     }
   }
 
-  if (parsedFrom && parsedTo && parsedFrom.epochNanos > parsedTo.epochNanos) {
+  if (parsedFrom && parsedTo && isInstantAfter(parsedFrom, parsedTo)) {
     return { ok: false, message: "Filter 'from' cannot be later than 'to'" };
   }
 
@@ -155,7 +165,7 @@ export function parseOrganizerWorkshopFilters(
   const statusStr = readOptionalString(query.status, "status");
   if (!statusStr.ok) return statusStr;
   let status: OrganizerWorkshopStatusFilter = "ALL";
-  if (statusStr.value !== undefined && statusStr.value !== "") {
+  if (statusStr.value !== undefined) {
     if (!VALID_WORKSHOP_STATUS.has(statusStr.value as OrganizerWorkshopStatusFilter)) {
       return { ok: false, message: "Status must be one of: ALL, DRAFT, PUBLISHED" };
     }
@@ -185,7 +195,7 @@ export function parseOrganizerRosterFilters(
   const statusStr = readOptionalString(query.status, "status");
   if (!statusStr.ok) return statusStr;
   let status: OrganizerRosterStatusFilter = "ALL";
-  if (statusStr.value !== undefined && statusStr.value !== "") {
+  if (statusStr.value !== undefined) {
     if (!VALID_ROSTER_STATUS.has(statusStr.value as OrganizerRosterStatusFilter)) {
       return { ok: false, message: "Status must be one of: ALL, ACTIVE, CANCELLED" };
     }
@@ -195,7 +205,7 @@ export function parseOrganizerRosterFilters(
   const attendanceStr = readOptionalString(query.attendance, "attendance");
   if (!attendanceStr.ok) return attendanceStr;
   let attendance: OrganizerRosterAttendanceFilter = "ALL";
-  if (attendanceStr.value !== undefined && attendanceStr.value !== "") {
+  if (attendanceStr.value !== undefined) {
     if (!VALID_ROSTER_ATTENDANCE.has(attendanceStr.value as OrganizerRosterAttendanceFilter)) {
       return { ok: false, message: "Attendance must be one of: ALL, CHECKED_IN, NOT_CHECKED_IN" };
     }

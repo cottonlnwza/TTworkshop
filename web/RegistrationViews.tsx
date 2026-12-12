@@ -1,4 +1,4 @@
-import React, { useEffect, useState, type FormEvent } from "react";
+import React, { useEffect, useRef, useState, type FormEvent } from "react";
 
 type Registration = {
   registration_id: string;
@@ -221,6 +221,8 @@ export function OrganizerRegistrationRoster({ workshopId }: { workshopId: string
   const [rows, setRows] = useState<RosterRow[]>([]);
   const [draftFilters, setDraftFilters] = useState<RosterFilters>(DEFAULT_ROSTER_FILTERS);
   const [appliedFilters, setAppliedFilters] = useState<RosterFilters>(DEFAULT_ROSTER_FILTERS);
+  const appliedFiltersRef = useRef<RosterFilters>(DEFAULT_ROSTER_FILTERS);
+  const requestSeqRef = useRef(0);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -255,11 +257,15 @@ export function OrganizerRegistrationRoster({ workshopId }: { workshopId: string
         setActionError(apiErrorMessage(body, "Unable to check in participant. Please try again."));
         return;
       }
-      if (body && typeof body === "object" && "data" in body && body.data) {
+      setActionMessage("Participant checked in");
+      const currentFilters = appliedFiltersRef.current;
+      if (currentFilters.attendance !== "ALL") {
+        // R-01: Re-fetch authoritative filtered membership and reset cursor when attendance filter is active.
+        await load(undefined, false, currentFilters);
+      } else if (body && typeof body === "object" && "data" in body && body.data) {
         const updated = body.data as RosterRow;
         setRows(previous => previous.map(r => r.registration_id === updated.registration_id ? updated : r));
       }
-      setActionMessage("Participant checked in");
     } catch {
       setActionError("Unable to check in participant. Please try again.");
     } finally {
@@ -267,14 +273,22 @@ export function OrganizerRegistrationRoster({ workshopId }: { workshopId: string
     }
   }
 
-  async function load(cursor?: string, append = false, filters: RosterFilters = appliedFilters) {
-    if (append) setLoadingMore(true);
-    else setLoading(true);
+  async function load(cursor?: string, append = false, filters: RosterFilters = appliedFiltersRef.current) {
+    if (append && loading) return;
+    const reqId = ++requestSeqRef.current;
+    if (append) {
+      setLoadingMore(true);
+    } else {
+      setLoading(true);
+      setLoadingMore(false);
+      setNextCursor(null);
+    }
     setError("");
     setErrorKind(null);
     try {
       const path = buildRosterUrl(workshopId, filters, cursor);
       const response = await fetch(path, { credentials: "same-origin" });
+      if (reqId !== requestSeqRef.current) return;
       if (!response.ok) {
         const failure = errorForStatus(response.status);
         setError(failure.kind === "unavailable"
@@ -286,36 +300,44 @@ export function OrganizerRegistrationRoster({ workshopId }: { workshopId: string
         return;
       }
       const body: unknown = await response.json();
+      if (reqId !== requestSeqRef.current) return;
       if (!body || typeof body !== "object" || !("data" in body)) throw new Error("Unexpected response");
       const page = body as { data: RosterRow[]; pagination?: { next_cursor?: string | null } };
       if (!Array.isArray(page.data) || !page.pagination) throw new Error("Unexpected response");
       setRows(previous => append ? [...previous, ...page.data] : page.data);
       setNextCursor(page.pagination.next_cursor ?? null);
     } catch {
+      if (reqId !== requestSeqRef.current) return;
       setError("Unable to load the workshop roster. Please try again.");
       setErrorKind("general");
       setRows([]);
       setNextCursor(null);
     } finally {
-      setLoading(false);
-      setLoadingMore(false);
+      if (reqId === requestSeqRef.current) {
+        setLoading(false);
+        setLoadingMore(false);
+      }
     }
   }
 
   useEffect(() => {
+    appliedFiltersRef.current = DEFAULT_ROSTER_FILTERS;
     setDraftFilters(DEFAULT_ROSTER_FILTERS);
     setAppliedFilters(DEFAULT_ROSTER_FILTERS);
     void load(undefined, false, DEFAULT_ROSTER_FILTERS);
+    return () => { requestSeqRef.current += 1; };
   }, [workshopId]);
 
   function applyRosterFilters(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const nextFilters = { ...draftFilters };
+    appliedFiltersRef.current = nextFilters;
     setAppliedFilters(nextFilters);
     void load(undefined, false, nextFilters);
   }
 
   function resetRosterFilters() {
+    appliedFiltersRef.current = DEFAULT_ROSTER_FILTERS;
     setDraftFilters(DEFAULT_ROSTER_FILTERS);
     setAppliedFilters(DEFAULT_ROSTER_FILTERS);
     void load(undefined, false, DEFAULT_ROSTER_FILTERS);
@@ -387,8 +409,8 @@ export function OrganizerRegistrationRoster({ workshopId }: { workshopId: string
           ) : null}
         </li>)}
       </ul>}
-      {nextCursor && !error &&
-        <button type="button" disabled={loadingMore} onClick={() => { void load(nextCursor, true); }}>
+      {nextCursor && !error && !loading &&
+        <button type="button" disabled={loading || loadingMore} onClick={() => { void load(nextCursor, true); }}>
           {loadingMore ? "Loading..." : "Load more registrations"}
         </button>}
     </section>

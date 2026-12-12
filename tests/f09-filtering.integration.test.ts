@@ -433,4 +433,91 @@ describe("F-09 Bounded Filtering & Search (P3-01 / FR-15)", () => {
       expect(res.body.error?.code).toBe("VALIDATION");
     }
   });
+
+  it("R-03 (AC-F09-03 / DEC-04): orders years 0001-0099 accurately and compares >9-digit fractional timestamps without truncation", async () => {
+    const partCookie = await login(emails.participantA);
+    await seedWorkshop({
+      title: "Modern Workshop",
+      startsAt: "2026-12-20T10:00:00.000000Z",
+      endsAt: "2026-12-20T12:00:00.000000Z"
+    });
+
+    // Valid increasing range crossing year 0099 -> 0100 (Date.UTC(99,...) bug would treat 0099 as 1999)
+    const validAncient = await request(app)
+      .get("/api/v1/workshops")
+      .query({ from: "0099-01-01T00:00:00Z", to: "0100-01-01T00:00:00Z" })
+      .set("Cookie", partCookie);
+    expect(validAncient.status).toBe(200);
+    expect(validAncient.body.data).toEqual([]);
+
+    // Reversed range 0100 -> 0099 MUST be rejected with 400 VALIDATION
+    const reversedAncient = await request(app)
+      .get("/api/v1/workshops")
+      .query({ from: "0100-01-01T00:00:00Z", to: "0099-01-01T00:00:00Z" })
+      .set("Cookie", partCookie);
+    expect(reversedAncient.status).toBe(400);
+    expect(reversedAncient.body.error?.code).toBe("VALIDATION");
+
+    // Years 0001 -> 0002 accepted; 0002 -> 0001 rejected
+    const validYear1 = await request(app)
+      .get("/api/v1/workshops")
+      .query({ from: "0001-01-01T00:00:00Z", to: "0002-01-01T00:00:00Z" })
+      .set("Cookie", partCookie);
+    expect(validYear1.status).toBe(200);
+
+    const reversedYear1 = await request(app)
+      .get("/api/v1/workshops")
+      .query({ from: "0002-01-01T00:00:00Z", to: "0001-01-01T00:00:00Z" })
+      .set("Cookie", partCookie);
+    expect(reversedYear1.status).toBe(400);
+    expect(reversedYear1.body.error?.code).toBe("VALIDATION");
+
+    // Fractional digits beyond 9 digits: increasing accepted, reversed rejected (no silent 9-digit truncation)
+    const validHighPrec = await request(app)
+      .get("/api/v1/workshops")
+      .query({ from: "2026-12-20T10:00:00.000000000001Z", to: "2026-12-20T10:00:00.000000000002Z" })
+      .set("Cookie", partCookie);
+    expect(validHighPrec.status).toBe(200);
+
+    const reversedHighPrec = await request(app)
+      .get("/api/v1/workshops")
+      .query({ from: "2026-12-20T10:00:00.000000000002Z", to: "2026-12-20T10:00:00.000000000001Z" })
+      .set("Cookie", partCookie);
+    expect(reversedHighPrec.status).toBe(400);
+    expect(reversedHighPrec.body.error?.code).toBe("VALIDATION");
+  });
+
+  it("R-04 (AC-F09-03): rejects explicitly supplied empty enum/timestamp filter values across all three endpoints while keeping blank trimmed q valid", async () => {
+    const partCookie = await login(emails.participantA);
+    const orgCookie = await login(emails.organizerA);
+    const orgPub = await seedWorkshop({ ownerId: ids.organizerA, status: "PUBLISHED" });
+
+    // Explicitly empty availability, from, to on GET /workshops -> 400 VALIDATION
+    for (const qs of ["availability=", "from=", "to="]) {
+      const res = await request(app).get(`/api/v1/workshops?${qs}`).set("Cookie", partCookie);
+      expect(res.status, `Expected 400 for /workshops?${qs}`).toBe(400);
+      expect(res.body.error?.code).toBe("VALIDATION");
+    }
+
+    // Blank trimmed q remains valid (unfiltered 200)
+    const blankQ = await request(app).get("/api/v1/workshops?q=%20%20").set("Cookie", partCookie);
+    expect(blankQ.status).toBe(200);
+
+    // Explicitly empty status on GET /organizer/workshops -> 400 VALIDATION
+    const orgEmptyStatus = await request(app)
+      .get("/api/v1/organizer/workshops?status=")
+      .set("Origin", origin)
+      .set("Cookie", orgCookie);
+    expect(orgEmptyStatus.status).toBe(400);
+    expect(orgEmptyStatus.body.error?.code).toBe("VALIDATION");
+
+    // Explicitly empty status or attendance on GET /organizer/workshops/:id/registrations -> 400 VALIDATION
+    for (const qs of ["status=", "attendance="]) {
+      const res = await request(app)
+        .get(`/api/v1/organizer/workshops/${orgPub}/registrations?${qs}`)
+        .set("Cookie", orgCookie);
+      expect(res.status, `Expected 400 for roster?${qs}`).toBe(400);
+      expect(res.body.error?.code).toBe("VALIDATION");
+    }
+  });
 });

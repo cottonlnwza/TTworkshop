@@ -241,4 +241,49 @@ describe("F-09 Filtering Browser E2E (P3-01)", () => {
       await orgCtx.close();
     }
   }, 45000);
+
+  it("R-01 Browser E2E: checking in the last NOT_CHECKED_IN row removes it from filtered roster and displays empty state without reload", async () => {
+    const now = Date.now();
+    const activeStart = new Date(now - 15 * 60_000).toISOString();
+    const activeEnd = new Date(now + 60 * 60_000).toISOString();
+    const orgRow = await pool.query<{ id: string }>("SELECT id::text AS id FROM users WHERE email=$1", [organizerEmail]);
+    const partRow = await pool.query<{ id: string }>("SELECT id::text AS id FROM users WHERE email=$1", [participantEmail]);
+    const ws = await pool.query<{ id: string }>(
+      `INSERT INTO workshops(owner_user_id,title,description,location,starts_at,ends_at,capacity,registration_deadline,registration_closed,status)
+       VALUES ($1,'Live Checkin Filter Workshop','Active window','Room C1',$2,$3,5,NULL,false,'PUBLISHED') RETURNING id::text AS id`,
+      [orgRow.rows[0]!.id, activeStart, activeEnd]
+    );
+    const liveWorkshopId = ws.rows[0]!.id;
+    await pool.query(
+      `INSERT INTO registrations(workshop_id, participant_user_id, status, checked_in_at)
+       VALUES ($1,$2,'ACTIVE',NULL)`,
+      [liveWorkshopId, partRow.rows[0]!.id]
+    );
+
+    const orgCtx = await browser.newContext();
+    const orgPage = await orgCtx.newPage();
+    try {
+      await orgPage.goto(webOrigin);
+      await orgPage.fill('input[type="email"]', organizerEmail);
+      await orgPage.fill('input[type="password"]', password);
+      await orgPage.click('button:has-text("Sign in")');
+      await orgPage.getByText("Live Checkin Filter Workshop").waitFor();
+
+      await orgPage.goto(`${webOrigin}/organizer/workshops/${liveWorkshopId}/registrations`);
+      await orgPage.getByRole("button", { name: "Check in" }).waitFor();
+
+      // Apply ACTIVE + NOT_CHECKED_IN filter
+      await orgPage.getByLabel("Status").selectOption("ACTIVE");
+      await orgPage.getByLabel("Attendance").selectOption("NOT_CHECKED_IN");
+      await orgPage.getByRole("button", { name: "Apply filters" }).click();
+      await orgPage.getByRole("button", { name: "Check in" }).waitFor();
+
+      // Check in the sole matching row -> must disappear from NOT_CHECKED_IN results without reload
+      await orgPage.getByRole("button", { name: "Check in" }).click();
+      await orgPage.getByText("No registrations match your current filters").waitFor();
+      expect(await orgPage.locator('button:has-text("Check in")').count()).toBe(0);
+    } finally {
+      await orgCtx.close();
+    }
+  }, 45000);
 });
