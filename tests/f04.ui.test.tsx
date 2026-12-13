@@ -3,6 +3,28 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { OrganizerRegistrationRoster, ParticipantRegistrationViews } from "../web/RegistrationViews.js";
 
+const defaultSummary = {
+  workshop_id: "41",
+  status: "PUBLISHED",
+  capacity: 10,
+  active_count: 1,
+  cancelled_count: 0,
+  checked_in_count: 0,
+  remaining_seats: 9,
+  no_show_count: 0,
+  attendance_rate_percent: 0,
+  workshop_ended: false
+};
+
+function routeSummary(rosterFetcher: (url: string, init?: RequestInit) => unknown) {
+  return vi.fn((url: string, init?: RequestInit) => {
+    if (String(url).endsWith("/attendance-summary")) {
+      return Promise.resolve({ ok: true, status: 200, json: async () => ({ data: defaultSummary }) });
+    }
+    return rosterFetcher(url, init);
+  });
+}
+
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 const registration = {
@@ -71,10 +93,10 @@ describe("F-04 Participant registration UI", () => {
   });
 
   it("shows the safe empty state for an Organizer roster with no registrations", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
+    vi.stubGlobal("fetch", routeSummary(vi.fn().mockResolvedValue({
       ok: true, status: 200,
       json: async () => ({ data: [], pagination: { next_cursor: null } })
-    }));
+    })));
     render(<OrganizerRegistrationRoster workshopId="41" />);
     expect(await screen.findByText("No registrations for this workshop yet.")).toBeTruthy();
   });
@@ -114,7 +136,7 @@ describe("F-04 Organizer roster UI", () => {
   });
 
   it("renders the minimized roster DTO without Participant contact details", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
+    vi.stubGlobal("fetch", routeSummary(vi.fn().mockResolvedValue({
       ok: true, status: 200,
       json: async () => ({
         data: [{
@@ -123,7 +145,7 @@ describe("F-04 Organizer roster UI", () => {
         }],
         pagination: { next_cursor: null }
       })
-    }));
+    })));
     render(<OrganizerRegistrationRoster workshopId="41" />);
     expect(await screen.findByText("601")).toBeTruthy();
     expect(screen.getByText("17")).toBeTruthy();
@@ -143,7 +165,7 @@ describe("F-04 Organizer roster UI", () => {
         })
       })
       .mockResolvedValueOnce({ ok: false, status: 403 });
-    vi.stubGlobal("fetch", fetcher);
+    vi.stubGlobal("fetch", routeSummary(fetcher));
     render(<OrganizerRegistrationRoster workshopId="41" />);
     expect(await screen.findByText("601", { exact: true })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Load more registrations" }));

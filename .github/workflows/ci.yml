@@ -4,10 +4,12 @@ on:
   pull_request:
     branches:
       - sprint_2_staging
+      - sprint_3_staging
       - main
   push:
     branches:
       - sprint_2_staging
+      - sprint_3_staging
       - main
 
 permissions:

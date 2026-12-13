@@ -1,5 +1,17 @@
 # TTworkshop
 
+## Final release candidate — 13 December 2026 ICT
+
+- All nine features F-01–F-09, including Lab 7 BR-05b, are integrated on accepted staging `7aae5104750b8f33b87da08d6412b514abbd5464` (PR #96); #91 is CLOSED / Done after exact-merge CI and Author verification. Issue #92 prepares the final main release; see the [release manifest and gates](docs/releases/final-product-candidate.md).
+- Last verified production version: `main@c344943bb68591a36eeedd2aba141f7751e9bbf1`, PR #88, Ready Cloud Run revision `ttworkshop-00021-civ` (100% traffic on 25 November), [deploy run 45463913448](https://github.com/cottonlnwza/TTworkshop/actions/runs/45463913448), [Lab 7 closeout](https://github.com/cottonlnwza/TTworkshop/issues/84#issuecomment-7141807746). Read-only preflight on 13 December reconfirmed this Ready revision, 100% traffic and /health HTTP 200 after retry; this is still the previous release. F-09 final release, immutable tag, matching deployed version and final UAT remain pending #92/#93.
+- [Final baseline QA and readiness](docs/evidence/p3-03-final-baseline.md) · [39-requirement traceability](docs/traceability.md) · [SRS](docs/srs.md) · [SDS](docs/system-sds.md) · [feature inventory](docs/features.md) · [contracts](docs/contracts/README.md).
+- F-09: Participant keyword/availability/date filters; Organizer owned workshop and roster status/attendance filters; owner-only PostgreSQL attendance-summary, updated after check-in. Zero new migrations beyond 001–005. Lab 7: reject overlapping ACTIVE workshops with 409 SCHEDULE_CONFLICT; adjacent times allowed. F-05 cancellation and F-06 manual closure remain separate; F-07 atomic capacity and schedule guard retained.
+- Current main ruleset requires build-test, one independent approval and resolved threads; sprint_3_staging lacks technical enforcement. Maintain explicit reviewed SHA, successful CI, independent merge, and post-merge checks; do not claim a technical staging gate exists.
+
+Historical Lab and Sprint snapshots follow; their dated release/verification statements do not supersede this current status.
+
+
+
 > **Lab 5 verified snapshot (2026-11-21):** The public
 > [TTworkshop service](https://ttworkshop-xue6vtucgq-as.a.run.app) runs
 > `/health` at Ready revision `ttworkshop-c05d1121072250` (100% traffic).
@@ -48,7 +60,7 @@ Authenticated Participants can browse only PUBLISHED workshops and view current 
 ### Requirements
 
 - Node.js 22.12+ (verified on Node.js 25.8.0), npm, PostgreSQL 15+ (verified on 15.15), and a current Chrome/Chromium browser for browser E2E tests.
-- A **local PostgreSQL database**, not a mocked/in-memory DB. Docker is optional for this local slice; hosted CI/CD, Docker and GCP are later Lab 5 deliverables.
+- A **local PostgreSQL database**, not a mocked/in-memory DB. Docker is optional for local Node/PostgreSQL development; hosted CI/CD, Docker and GCP delivery are implemented (see below).
 - Use only synthetic demo identities and a non-production password. **Do not commit `.env` or password values.**
 
 ### Setup
@@ -63,6 +75,8 @@ Authenticated Participants can browse only PUBLISHED workshops and view current 
 
    `PORT=3000`
 
+   `VITE_UNIVERSITY_TIMEZONE=Asia/Bangkok` (configured UI display/entry timezone). For local browser tests set `CHROME_PATH` if auto-detection fails.
+
    The API and Vite URLs must use the **same hostname**. The API checks the browser Origin on mutating requests to defend against CSRF; it intentionally rejects missing/foreign Origin headers.
 
 4. Run `npm run db:migrate`. Set a synthetic local `SEED_PASSWORD` (minimum 12 characters), then run `npm run db:seed`. This creates two Participants and two Organizers at `participant.a@example.test`, `participant.b@example.test`, `organizer.a@example.test` and `organizer.b@example.test`. All share your locally chosen demo seed password; no real person/account is used.
@@ -70,7 +84,8 @@ Authenticated Participants can browse only PUBLISHED workshops and view current 
 
 ### Checks and contract evidence
 
-- `PG_TEST_URL=postgresql://<db-user>@127.0.0.1:<port>/ttworkshop_test npm test` — real PostgreSQL API/integration, React UI, and headless **Chrome** E2E tests, including F-03 deadline boundaries, 10-request last-seat concurrency, F-04 Organizer/Participant journey and API-process restart persistence. `PG_SEED_TEST_URL` must point to exact `/ttworkshop_seed_test` for the isolated seed-idempotency test. Tests verify the actual PostgreSQL database and loopback server **before any destructive setup**. A marker in URL query parameters cannot bypass this protection. Browser tests use isolated local ports 15173/15174/15175; you may set `CHROME_PATH` if Chrome is installed elsewhere.
+- `PG_TEST_URL=postgresql://<db-user>@127.0.0.1:<port>/ttworkshop_test npm test` — real PostgreSQL API/integration, React UI, and headless **Chrome** E2E tests, including F-01–F-09 API/DB and browser tests, Lab 7 BR-05b, final security audit, 10-request last-seat concurrency and restart persistence. `PG_SEED_TEST_URL` must point to exact `/ttworkshop_seed_test` for the isolated seed-idempotency test. Tests verify the actual PostgreSQL database and loopback server **before any destructive setup**. A marker in URL query parameters cannot bypass this protection. Browser tests use isolated local ports 15173/15174/15175; you may set `CHROME_PATH` if Chrome is installed elsewhere.
+- `python3 -m unittest discover -s tests -p 'test_*.py' -q` — cloud smoke, candidate and serving revision guard regressions (no cloud credentials).
 - `npm run build` — strict TypeScript checking and production Vite frontend bundle.
 - `npm audit --omit=dev --audit-level=high` — production dependency audit (not a substitute for code/security review).
 - Test migration is idempotent; the tests **TRUNCATE `sessions` and `users` in `ttworkshop_test`**, never point `PG_TEST_URL` at live/product data. Never override the exact-database/loopback guard to run a test against a non-test database.

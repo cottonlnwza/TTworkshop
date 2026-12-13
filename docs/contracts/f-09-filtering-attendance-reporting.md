@@ -1,7 +1,7 @@
 # F-09 — Workshop Filtering and Attendance Reporting
 
-> **PROPOSED pre-implementation contract v0.1.2 — PENDING INDEPENDENT PEER REVIEW — 2026-11-23** · Contracts [Issue #70 (`P2-C2`)](https://github.com/cottonlnwza/TTworkshop/issues/70) · Planned Sprint 3 Implementations **`P3-01`** (Filtering & Search) and **`P3-02`** (Attendance Summary & NFR-04/05 Verification)
-> Source: `docs/srs.md` FR-14, FR-15, BR-01, BR-15, NFR-01, NFR-04, NFR-05; `docs/features.md` F-09; `docs/system-sds.md` §§3–6; proposed scoped policy [`DEC-09`](../decisions/dec-09-checkin-reporting-filtering.md) and accepted [`DEC-04`](../decisions/dec-04-workshop-time.md), [`DEC-11`](../decisions/dec-11-published-workshop-discovery-access.md). **No `F-09` application code has been written and zero `F-09` STS have been executed.** This draft does not assert global SRS/SDS or instructor approval.
+> **Implemented and verified F-09 contract v0.2.0 — 2026-12-13 ICT, #91 reconciliation candidate.** DEC-09 and v0.1.2 accepted in PR #78. #89 / PR #94 staged at a51dea73; #90 / PR #95 staged at `7b0e0c559324ffe5bf63ab28e82af18d8b9d76e9`; both Issues CLOSED/Done. Nine AC/STS pairs implemented, tested and independently reviewed on their respective feature PRs. Final release/deployed verification still pending #92/#93.
+> Source: FR-14/15, BR-01/15, NFR-01/04/05; accepted DEC-09, DEC-04 and DEC-11. See [filtering evidence](../evidence/p3-01-f09-filtering.md), [attendance evidence](../evidence/p3-02-f09-attendance-nfr.md), [current final QA](../evidence/p3-03-final-baseline.md).
 
 ## 1. Purpose, dependencies, and boundaries
 
@@ -50,7 +50,7 @@
    - **NFR-04:** Dedicated repeatable benchmark test seeding 100 published workshops in isolated PostgreSQL and executing 10 concurrent Participant `GET /api/v1/workshops` calls (unfiltered + filtered), asserting **p95 ≤ 3000 ms** and recording actual latency metrics.
    - **NFR-05:** Automated headless Chromium layout checks at **375×812** and **1280×800** verifying `scrollWidth <= innerWidth` across critical Participant and Organizer views.
 
-## 3. UI contract (planned)
+## 3. UI contract (implemented)
 
 | Screen / route | Expected behavior |
 |---|---|
@@ -58,7 +58,7 @@
 | Organizer `My Workshops` (`OrganizerApp.tsx`) | Displays search input and status filter (`All` / `Draft` / `Published`) with safe empty state and reset control. |
 | Organizer roster & summary (`/organizer/workshops/:id/registrations` in `RegistrationViews.tsx`) | Displays an **Attendance Summary** panel showing `Capacity`, `Active`, `Remaining seats`, `Cancelled`, `Checked in`, `No-show` (annotated as pending until workshop ends when `workshop_ended === false`), and `Attendance rate (%)` refreshed from the server after check-in; displays roster filters (`Status`, `Attendance`) alongside cursor pagination. |
 
-## 4. API contract (planned)
+## 4. API contract (implemented)
 
 Base `/api/v1`. Success envelope `{"data": ...}`; failure envelope `{"error": {"code": "...", "message": "..."}}`.
 
@@ -87,7 +87,7 @@ Base `/api/v1`. Success envelope `{"data": ...}`; failure envelope `{"error": {"
 | **AC-F09-08** | Performance check (`NFR-04`): under 100 seeded published workshops and 10 concurrent Participant requests to `GET /api/v1/workshops`, measured p95 latency is `<= 3000 ms` with environment and measurements recorded (`NFR-04`, `DEC-09`). |
 | **AC-F09-09** | Responsive UI & E2E (`NFR-05`, `FR-14`, `FR-15`): Participant applies/resets discovery filters (including empty state), Organizer views live attendance summary and filters roster, and headless Chromium confirms zero horizontal page overflow at `375px` and `1280px` viewports (`NFR-05`). |
 
-## 7. Software Test Specification (STS) — PLANNED, NOT EXECUTED
+## 7. Software Test Specification (STS) — executed on staging; final-release rerun pending
 
 | Test ID | AC | Level | Preconditions & inputs → action → expected outcome |
 |---|---|---|---|
@@ -101,15 +101,19 @@ Base `/api/v1`. Success envelope `{"data": ...}`; failure envelope `{"error": {"
 | **STS-F09-08** | AC-F09-08 | Performance integration (`NFR-04`) | Seed 100 published workshops in isolated `ttworkshop_test` → launch 10 concurrent authenticated Participant requests (`GET /workshops` unfiltered and filtered) → assert all `200`, record p50/p95/max ms, and assert `p95 <= 3000 ms`. |
 | **STS-F09-09** | AC-F09-09 | React UI + Chromium responsive E2E (`NFR-05`) | Exercise Participant filter/empty-state/reset and Organizer attendance-summary + roster filters; at both `375×812` and `1280×800` viewports assert `document.documentElement.scrollWidth <= window.innerWidth` across login, discovery, registrations, and organizer views. |
 
-## 8. Feature Definition of Done — NOT MET (Pre-Implementation Contract)
+## 8. Feature Definition of Done — feature staging scope MET; Product DoD separate
 
-- [ ] Pre-implementation contract and `DEC-09` independently reviewed (`Formal APPROVE`) and merged to `sprint_2_staging` via [Issue #70](https://github.com/cottonlnwza/TTworkshop/issues/70).
-- [ ] TDD **RED → GREEN** evidence recorded on exact commits across planned Sprint 3 implementation Issues (`P3-01` filtering & `P3-02` attendance reporting/NFR verification).
-- [ ] All 9 criteria (`AC-F09-01`–`AC-F09-09` ↔ `STS-F09-01`–`STS-F09-09`) implemented and passing against isolated loopback PostgreSQL and headless Chromium.
-- [ ] Full automated regression (`npm run build`, `npm test`, Python `unittest`, hosted CI `build-test`) passes with zero unintended regressions and zero real secrets.
-- [ ] Evidence ledgers, contract execution record, and `docs/traceability.md` updated; independent Reviewer Formal `APPROVE`, teammate merge, and Author post-merge verification complete.
+- [x] Pre-implementation contract and `DEC-09` independently reviewed (`Formal APPROVE`) and merged to `sprint_2_staging` via [Issue #70](https://github.com/cottonlnwza/TTworkshop/issues/70).
+- [x] TDD **RED → GREEN** evidence recorded on exact commits across planned Sprint 3 implementation Issues (`P3-01` filtering & `P3-02` attendance reporting/NFR verification).
+- [x] All 9 criteria (`AC-F09-01`–`AC-F09-09` ↔ `STS-F09-01`–`STS-F09-09`) implemented and passing against isolated loopback PostgreSQL and headless Chromium.
+- [x] Full automated regression (`npm run build`, `npm test`, Python `unittest`, hosted CI `build-test`) passes with zero unintended regressions and zero real secrets.
+- [x] Evidence ledgers, contract execution record, and `docs/traceability.md` updated; independent Reviewer Formal `APPROVE`, teammate merge, and Author post-merge verification complete.
+
+- [ ] Final-release verification, immutable deployment identity and independent UAT are separate Product DoD gates (#92/#93).
 
 **Change record:**
 - `v0.1` (2026-11-23, [Issue #70](https://github.com/cottonlnwza/TTworkshop/issues/70)): Initial pre-implementation Sprint 3 contract authored by `thananun-7203`; `PENDING INDEPENDENT PEER REVIEW` by `cottonlnwza`. Zero code or tests executed.
 - `v0.1.1` (2026-11-23, [PR #78](https://github.com/cottonlnwza/TTworkshop/pull/78) Round 1 `R-03` remediation): Explicitly distinguished single-character raw SQL `ESCAPE '\'` under PostgreSQL 15+ `standard_conforming_strings = on` from host-language JS/TS string escaping, and expanded `STS-F09-01` to cover literal `%`, `_`, and `\` searches against look-alike non-matches.
 - `v0.1.2` (2026-11-23, [PR #78](https://github.com/cottonlnwza/TTworkshop/pull/78) Round 2 `R-03` correction): Corrected the JS/TS source string example in §2.1 to use two source backslashes (`"ESCAPE '\\'"`), emitting a single `\` in the SQL sent to PostgreSQL. Still `PROPOSED / NOT EXECUTED`.
+
+- `v0.2.0` (2026-12-13, #91): reconcile executed scope, F-09 staging closure and final verification boundaries; preserve all accepted AC/STS and formulas.

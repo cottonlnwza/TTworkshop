@@ -28,14 +28,19 @@ function readToken(req: Request): string | null {
 function safeUser(row: { id: string | number; email: string; role: Role }): Identity {
   return { id: String(row.id), email: row.email, role: row.role };
 }
-/** F-01 only; role-protected feature write endpoints remain 501 until F-02/F-03. */
+/** Compose authenticated feature routes for F-01–F-09. */
 export function createApp(pool: Pool, options: Options) {
   const app = express();
   app.disable("x-powered-by");
   // Must run BEFORE body parsing: malformed JSON can fail in express.json and
   // still requires no-store on all auth & registration/check-in responses (including 400).
   app.use(
-    ["/api/v1/auth", "/api/v1/me/registrations", "/api/v1/organizer/workshops/:workshopId/registrations"],
+    [
+      "/api/v1/auth",
+      "/api/v1/me/registrations",
+      "/api/v1/organizer/workshops/:workshopId/registrations",
+      "/api/v1/organizer/workshops/:workshopId/attendance-summary"
+    ],
     (_req, res, next) => {
       res.setHeader("Cache-Control", "no-store");
       next();

@@ -1,5 +1,7 @@
 # F-02 — Organizer Workshop Draft and Publication
 
+> **Current integrated status (2026-12-13, #91 candidate):** F-02 implemented via PR #14; REV-S2-01 in F-07 supersedes draft-only edit restriction for eligible PUBLISHED workshops. F-09 adds owner-list filters. #91 rejects malformed/out-of-range publish IDs with safe 404; no other behavior change. All current requirements/evidence map to [final staging traceability](../traceability.md). Older pre-implementation or PR-candidate wording below is a dated scope/design snapshot, not a claim that work remains unimplemented. Final main/GCP and UAT pending #92/#93.
+
 > **F-02 scoped working contract v0.1.4 — PR #10 reviewed/merged/Author-verified; global baseline DRAFT** · 2026-11-05 [Issue #11](https://github.com/cottonlnwza/TTworkshop/issues/11) · historical docs [Issue #4](https://github.com/cottonlnwza/TTworkshop/issues/4) / [PR #10](https://github.com/cottonlnwza/TTworkshop/pull/10) · **Remaining implementation [Issue #12](https://github.com/cottonlnwza/TTworkshop/issues/12)**
 > Source: `docs/srs.md` global DRAFT FR-03/04/05, BR-01/02/03/04/**08**, NFR-01/02; `docs/features.md` F-02; `docs/system-sds.md` global DRAFT; DEC-02/03/04/10-F02. PR #10's Reviewer explicitly conditioned **F-02 scoped working-choice acceptance** on merge and Author verification; both occurred. This is not an approved **full-product** baseline or an implementation/test result. [Evidence](../decisions/p1-ex01-working-acceptance-ledger.md).
 
